@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api } from '../api/client'
-import { ComposedChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend, BarChart, Bar, Bar as RBar } from 'recharts'
+import { ComposedChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend, BarChart, Bar, Bar as RBar, ReferenceLine } from 'recharts'
 import { Play, CheckCircle2 } from 'lucide-react'
-import { PageHeader, Panel, KpiCard, StatusBadge, LoadingBlock, ErrorBanner, EmptyState } from '../components/ui'
+import { PageHeader, Panel, KpiCard, StatusBadge, LoadingBlock, ErrorBanner, EmptyState, SuccessBanner } from '../components/ui'
 import { formatINR, formatNumber, formatDate } from '../lib/format'
 
 export default function ECRDetail() {
@@ -84,6 +84,9 @@ export default function ECRDetail() {
     supply_new: r.supply_arrival,
     safety: r.safety_stock,
   }))
+  const effectivityWeek = ecr?.effective_date
+    ? newPartProj.find((r: any) => String(r.week_start) >= ecr.effective_date)?.week_start?.slice(5)
+    : null
 
   const scenarioChart = scenarios.map((s: any) => ({
     name: s.id,
@@ -108,7 +111,7 @@ export default function ECRDetail() {
       />
 
       {error && <ErrorBanner message={error} />}
-      {msg && <div className="bg-emerald-50 text-emerald-800 px-4 py-3 rounded-lg border border-emerald-200 text-sm">{msg}</div>}
+      {msg && <SuccessBanner message={msg} />}
       {fx?.warning && <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-lg text-sm"><span className="font-medium">FX notice:</span> {fx.warning}</div>}
 
       <div className="panel">
@@ -205,15 +208,16 @@ export default function ECRDetail() {
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                  <XAxis dataKey="week" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Legend />
-                  <Bar dataKey="supply_new" fill="#7cc4a8" name="Supply arrivals" />
-                  <Line type="monotone" dataKey="projected_new" stroke="#1f5bd6" name="Projected available" dot={false} strokeWidth={2} />
-                  <Line type="monotone" dataKey="demand_new" stroke="#d97706" name="Forecast demand" dot={false} />
-                  <Line type="monotone" dataKey="safety" stroke="#dc2626" name="Safety stock" dot={false} strokeDasharray="5 5" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+                  <XAxis dataKey="week" tick={{ fontSize: 10, fill: '#94a3b8' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                  <YAxis width={44} tick={{ fontSize: 10, fill: '#94a3b8' }} tickLine={false} axisLine={false} label={{ value: 'Units', angle: -90, position: 'insideLeft', style: { fontSize: 10, fill: '#94a3b8' } }} />
+                  <Tooltip contentStyle={{ fontSize: 11, borderRadius: 6, border: '1px solid #e2e8f0' }} formatter={(v: any, n: any) => [`${Number(v).toFixed(2)} units`, n]} />
+                  <Legend wrapperStyle={{ fontSize: 11, paddingTop: 6 }} iconSize={8} />
+                  {effectivityWeek && <ReferenceLine x={effectivityWeek} stroke="#d97706" strokeDasharray="4 4" label={{ value: 'Effectivity', fontSize: 10, fill: '#b45309', position: 'insideTopRight' }} />}
+                  <Bar dataKey="supply_new" fill="#7cc4a8" name="Supply arrivals" maxBarSize={18} />
+                  <Line type="monotone" dataKey="projected_new" stroke="#1f5bd6" name="Projected available" dot={false} strokeWidth={1.75} />
+                  <Line type="monotone" dataKey="demand_new" stroke="#d97706" name="Forecast demand" dot={false} strokeWidth={1.5} />
+                  <Line type="monotone" dataKey="safety" stroke="#dc2626" name="Safety stock" dot={false} strokeDasharray="5 5" strokeWidth={1.5} />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>

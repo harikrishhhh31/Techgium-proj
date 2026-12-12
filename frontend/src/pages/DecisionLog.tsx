@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { ClipboardCheck, Search, TrendingUp, FileText } from 'lucide-react'
-import { PageHeader, Panel, KpiCard, StatusBadge, LoadingBlock, ErrorBanner, EmptyState } from '../components/ui'
+import { PageHeader, Panel, KpiCard, StatusBadge, LoadingBlock, ErrorBanner, EmptyState, SuccessBanner } from '../components/ui'
 import { formatINR, formatNumber, formatDateTime } from '../lib/format'
 
 export default function DecisionLog() {
@@ -63,7 +63,7 @@ export default function DecisionLog() {
         subtitle="Audit trail of human decisions, selected scenarios, reasoning, and recorded actual outcomes. Predicted vs actual values are shown separately; no learning/retraining is claimed."
       />
       {error && <ErrorBanner message={error} />}
-      {msg && <div className="bg-emerald-50 text-emerald-800 px-4 py-3 rounded-lg border border-emerald-200 text-sm">{msg}</div>}
+      {msg && <SuccessBanner message={msg} />}
 
       <div className="grid grid-cols-2 xl:grid-cols-5 gap-4">
         <KpiCard label="Total Decisions" value={decisions.length} sub={`${accepted} accepted · ${edited} edited · ${rejected} rejected`} icon={<ClipboardCheck size={18} />} />
@@ -79,7 +79,7 @@ export default function DecisionLog() {
           subtitle="Select a row to inspect its brief and record an outcome."
           className="xl:col-span-2"
           actions={
-            <div className="relative w-64">
+            <div className="relative w-full md:w-64">
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input className="input pl-9" placeholder="Search decisions..." value={q} onChange={e => setQ(e.target.value)} />
             </div>

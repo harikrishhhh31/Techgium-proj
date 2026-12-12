@@ -31,6 +31,8 @@ def test_dashboard_summary():
     assert r.status_code == 200
     data = r.json()
     assert data['ecr_counts']['total'] >= 1
+    assert data['ecr_counts']['active'] == data['ecr_counts']['draft'] + data['ecr_counts']['analyzed']
+    assert data['ecr_counts']['active'] <= data['ecr_counts']['total']
     assert 'open_po_value' in data
 
 

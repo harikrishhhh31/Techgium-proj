@@ -30,8 +30,10 @@ export default function MaterialPlanning() {
     } catch (e:any) { setError(e.message) }
   })() }, [selectedPart])
 
-  const chartData = (forecast?.history || []).map((h:any) => ({ week: h.week_start.slice(5), actual: h.demand_qty, forecast: null, lower: null, upper: null }))
-    .concat((forecast?.forecast || []).map((f:any) => ({ week: f.week_start.slice(5), actual: null, forecast: f.forecast_qty, lower: f.lower, upper: f.upper })))
+  const chartData = [
+    ...(forecast?.history || []).map((h:any) => ({ week: String(h.week_start).slice(5), actual: h.demand_qty, forecast: null, lower: null, band: null })),
+    ...(forecast?.forecast || []).map((f:any) => ({ week: String(f.week_start).slice(5), actual: null, forecast: f.forecast_qty, lower: f.lower, band: Math.max(0, (f.upper ?? 0) - (f.lower ?? 0)) }))
+  ]
 
   const atRisk = inventory.filter(i => i.available < i.safety_stock)
   const totalInvInr = inventory.reduce((s, i) => s + (i.inventory_value_money?.amount_inr || 0), 0)
@@ -122,15 +124,15 @@ export default function MaterialPlanning() {
           {chartData.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                <XAxis dataKey="week" tick={{ fontSize: 10 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Area type="monotone" dataKey="upper" stroke="none" fill="#bfdbfe" name="Upper band" />
-                <Area type="monotone" dataKey="lower" stroke="none" fill="#ffffff" name="Lower band" />
-                <Line type="monotone" dataKey="actual" stroke="#1f2937" name="Actual demand" dot={false} strokeWidth={2} />
-                <Line type="monotone" dataKey="forecast" stroke="#2f6fed" name="Forecast" dot={false} strokeWidth={2} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+                <XAxis dataKey="week" tick={{ fontSize: 10, fill: '#94a3b8' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                <YAxis width={44} tick={{ fontSize: 10, fill: '#94a3b8' }} tickLine={false} axisLine={false} label={{ value: 'Units', angle: -90, position: 'insideLeft', style: { fontSize: 10, fill: '#94a3b8' } }} />
+                <Tooltip contentStyle={{ fontSize: 11, borderRadius: 6, border: '1px solid #e2e8f0' }} formatter={(v: any, n: any) => v == null ? ['—', n] : [`${Number(v).toFixed(2)} units`, n]} />
+                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 6 }} iconSize={8} />
+                <Area type="monotone" dataKey="lower" stackId="band" stroke="none" fill="transparent" name="Lower bound" legendType="none" tooltipType="none" />
+                <Area type="monotone" dataKey="band" stackId="band" stroke="none" fill="#bfdbfe" fillOpacity={0.7} name="80% interval" />
+                <Line type="monotone" dataKey="actual" stroke="#1f2937" name="Actual demand" dot={false} strokeWidth={1.75} />
+                <Line type="monotone" dataKey="forecast" stroke="#2f6fed" name="Forecast" dot={false} strokeWidth={1.75} />
               </ComposedChart>
             </ResponsiveContainer>
           ) : <EmptyState title="No forecast data" detail="Select a part with demand history." />}

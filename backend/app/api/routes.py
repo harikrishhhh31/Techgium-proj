@@ -421,6 +421,7 @@ def dashboard_summary(db: Session = Depends(get_db)):
     return {
         'ecr_counts': {
             'total': len(ecrs),
+            'active': sum(1 for e in ecrs if e.status in ('draft','analyzed')),
             'draft': sum(1 for e in ecrs if e.status=='draft'),
             'analyzed': sum(1 for e in ecrs if e.status=='analyzed'),
             'decided': sum(1 for e in ecrs if e.status=='decided'),

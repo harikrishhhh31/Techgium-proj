@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { Link } from 'react-router-dom'
 import { Sparkles, PlusCircle, Search, ArrowRight } from 'lucide-react'
-import { PageHeader, Panel, StatusBadge, LoadingBlock, ErrorBanner, EmptyState } from '../components/ui'
+import { PageHeader, Panel, StatusBadge, LoadingBlock, ErrorBanner, EmptyState, SuccessBanner } from '../components/ui'
 import { formatDate } from '../lib/format'
 
 export default function ChangeControl() {
@@ -70,7 +70,7 @@ export default function ChangeControl() {
         subtitle="Submit engineering change requests, extract structured fields from free text, and route changes into impact analysis. AI extraction is assistive; deterministic engines handle calculations."
       />
       {error && <ErrorBanner message={error} />}
-      {msg && <div className="bg-emerald-50 text-emerald-800 px-4 py-3 rounded-lg border border-emerald-200 text-sm">{msg}</div>}
+      {msg && <SuccessBanner message={msg} />}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <Panel title="AI-Assisted Extraction" subtitle="Extract structured ECR fields from unstructured text. Uses LLM when configured; falls back to deterministic rules. Validate before use.">
