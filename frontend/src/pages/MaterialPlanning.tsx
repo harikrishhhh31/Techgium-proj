@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend, ComposedChart, Bar } from 'recharts'
+import { XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend, ComposedChart, Line, Bar, Area } from 'recharts'
+import { PageHeader, Panel, KpiCard, StatusBadge, LoadingBlock, ErrorBanner, EmptyState } from '../components/ui'
+import { formatINR, formatNumber } from '../lib/format'
 
 export default function MaterialPlanning() {
   const [inventory, setInventory] = useState<any[]>([])
@@ -31,92 +33,109 @@ export default function MaterialPlanning() {
   const chartData = (forecast?.history || []).map((h:any) => ({ week: h.week_start.slice(5), actual: h.demand_qty, forecast: null, lower: null, upper: null }))
     .concat((forecast?.forecast || []).map((f:any) => ({ week: f.week_start.slice(5), actual: null, forecast: f.forecast_qty, lower: f.lower, upper: f.upper })))
 
-  if (loading) return <div className="text-slate-500">Loading material planning data...</div>
+  const atRisk = inventory.filter(i => i.available < i.safety_stock)
+  const totalInvInr = inventory.reduce((s, i) => s + (i.inventory_value_money?.amount_inr || 0), 0)
+  const openPoInr = pos.filter(p => p.status === 'open').reduce((s, p) => s + (p.line_value_money?.amount_inr || 0), 0)
+
+  if (loading) return <LoadingBlock label="Loading material planning workspace..." />
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold">Material Planning Workspace</h2>
-        <p className="text-slate-500 text-sm">Inventory, purchase orders, demand history, and forecast by part.</p>
+      <PageHeader
+        title="Material Planning"
+        subtitle="Inventory position, purchase-order exposure, and demand forecast by part. Financial values shown in INR (converted from source currency using stored FX metadata)."
+      />
+      {error && <ErrorBanner message={error} />}
+
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+        <KpiCard label="Inventory Value" value={formatINR(totalInvInr, 0)} sub="On-hand + in-transit (INR)" tone="blue" />
+        <KpiCard label="Open PO Value" value={formatINR(openPoInr, 0)} sub="Open quantity exposure (INR)" />
+        <KpiCard label="Parts Below Safety" value={atRisk.length} sub="Available < safety stock" tone={atRisk.length > 0 ? 'red' : 'green'} />
+        <KpiCard label="Forecast Horizon" value="26 weeks" sub={forecast?.model ? `Model: ${forecast.model}` : 'Select a part'} />
       </div>
-      {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Inventory</h3>
-          <div className="overflow-auto max-h-96">
-            <table className="min-w-full text-sm">
-              <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">Part</th><th className="py-2 pr-2">On hand</th><th className="py-2 pr-2">Reserved</th><th className="py-2 pr-2">Available</th><th className="py-2 pr-2">In transit</th><th className="py-2">Safety</th></tr></thead>
+        <Panel title="Inventory Position" subtitle="Available, reserved, in-transit, and safety stock by part (units) with INR valuation.">
+          <div className="table-wrap max-h-[420px]">
+            <table className="data-table">
+              <thead><tr>
+                <th>Part</th><th>On hand</th><th>Reserved</th><th>Available</th><th>In transit</th><th>Safety</th><th>Value (INR)</th>
+              </tr></thead>
               <tbody>
                 {inventory.map(i => (
-                  <tr key={i.id} className="border-b last:border-0">
-                    <td className="py-2 pr-2 font-medium">{i.part_number}<div className="text-xs text-slate-500">{i.part_name}</div></td>
-                    <td className="py-2 pr-2">{i.on_hand}</td>
-                    <td className="py-2 pr-2">{i.reserved}</td>
-                    <td className={`py-2 pr-2 ${i.available < i.safety_stock ? 'text-red-600 font-medium' : ''}`}>{i.available}</td>
-                    <td className="py-2 pr-2">{i.in_transit}</td>
-                    <td className="py-2">{i.safety_stock}</td>
+                  <tr key={i.id} className={i.available < i.safety_stock ? 'bg-red-50/40' : ''}>
+                    <td className="font-medium text-slate-900">{i.part_number}<div className="text-xs text-slate-500 font-normal">{i.part_name}</div></td>
+                    <td className="tabular-nums">{formatNumber(i.on_hand, 0)}</td>
+                    <td className="tabular-nums">{formatNumber(i.reserved, 0)}</td>
+                    <td className={`tabular-nums font-medium ${i.available < i.safety_stock ? 'text-red-700' : 'text-slate-800'}`}>{formatNumber(i.available, 0)}</td>
+                    <td className="tabular-nums">{formatNumber(i.in_transit, 0)}</td>
+                    <td className="tabular-nums">{formatNumber(i.safety_stock, 0)}</td>
+                    <td className="tabular-nums">{formatINR(i.inventory_value_money?.amount_inr, 0)}</td>
                   </tr>
                 ))}
+                {inventory.length === 0 && <tr><td colSpan={7}><EmptyState title="No inventory records" /></td></tr>}
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
 
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Purchase Orders</h3>
-          <div className="overflow-auto max-h-96">
-            <table className="min-w-full text-sm">
-              <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">PO</th><th className="py-2 pr-2">Part</th><th className="py-2 pr-2">Supplier</th><th className="py-2 pr-2">Open qty</th><th className="py-2 pr-2">Expected</th><th className="py-2">Status</th></tr></thead>
+        <Panel title="Purchase Orders" subtitle="Open and historical POs with source-currency and INR value.">
+          <div className="table-wrap max-h-[420px]">
+            <table className="data-table">
+              <thead><tr>
+                <th>PO</th><th>Part</th><th>Supplier</th><th>Open Qty</th><th>Expected</th><th>Value (INR)</th><th>Status</th>
+              </tr></thead>
               <tbody>
                 {pos.map(p => (
-                  <tr key={p.id} className="border-b last:border-0">
-                    <td className="py-2 pr-2 font-medium">{p.po_number}</td>
-                    <td className="py-2 pr-2">{p.part_number}</td>
-                    <td className="py-2 pr-2">{p.supplier_name}</td>
-                    <td className="py-2 pr-2">{p.open_qty}</td>
-                    <td className="py-2 pr-2">{p.expected_date}</td>
-                    <td className="py-2">{p.status}</td>
+                  <tr key={p.id}>
+                    <td className="font-medium">{p.po_number}</td>
+                    <td>{p.part_number}</td>
+                    <td className="text-slate-600">{p.supplier_name}</td>
+                    <td className="tabular-nums">{formatNumber(p.open_qty, 0)}</td>
+                    <td className="text-slate-600">{p.expected_date}</td>
+                    <td className="tabular-nums" title={`Source ${p.currency || 'USD'} ${formatNumber((p.open_qty||0)*(p.unit_cost||0),2)}`}>{formatINR(p.line_value_money?.amount_inr, 0)}</td>
+                    <td><StatusBadge status={p.status} /></td>
                   </tr>
                 ))}
+                {pos.length === 0 && <tr><td colSpan={7}><EmptyState title="No purchase orders" /></td></tr>}
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
       </div>
 
-      <div className="bg-white border rounded-lg p-4">
-        <div className="flex items-center justify-between mb-3 gap-4">
-          <div>
-            <h3 className="font-semibold">Demand History & Forecast</h3>
-            <p className="text-sm text-slate-500">Historical demand (synthetic-labeled) and 26-week forecast with uncertainty band.</p>
+      <Panel title="Demand Forecast (26 weeks)" subtitle="Historical demand and model forecast with uncertainty band. Forecast is statistical/proxy on synthetic demo data.">
+        <div className="flex flex-col md:flex-row md:items-end gap-4 mb-4">
+          <div className="md:w-96">
+            <label className="label">Part</label>
+            <select className="input" value={selectedPart ?? ''} onChange={e => setSelectedPart(Number(e.target.value))}>
+              {parts.map(p => <option key={p.id} value={p.id}>{p.part_number} — {p.name}</option>)}
+            </select>
           </div>
-          <select className="border rounded p-2 text-sm" value={selectedPart ?? ''} onChange={e=>setSelectedPart(Number(e.target.value))}>
-            {parts.map(p => <option key={p.id} value={p.id}>{p.part_number} - {p.name}</option>)}
-          </select>
+          {forecast && (
+            <div className="text-xs text-slate-500 space-y-1">
+              <div>Model: <span className="font-medium text-slate-700">{forecast.model}</span> · Horizon: {forecast.horizon_weeks}w</div>
+              <div>Metrics (holdout): MAE {forecast.metrics?.mae ?? '—'}, RMSE {forecast.metrics?.rmse ?? '—'}, MAPE {forecast.metrics?.mape_percent ?? '—'}%</div>
+            </div>
+          )}
         </div>
-        {forecast ? (
-          <>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="week" tick={{fontSize:10}} minTickGap={20} />
-                  <YAxis />
-                  <Tooltip />
-                  <Legend />
-                  <Line type="monotone" dataKey="actual" stroke="#334155" name="Actual demand" dot={false} />
-                  <Line type="monotone" dataKey="forecast" stroke="#1f5bd6" name="Forecast" dot={false} strokeWidth={2} />
-                  <Line type="monotone" dataKey="upper" stroke="#93c5fd" name="Upper band" dot={false} strokeDasharray="4 4" />
-                  <Line type="monotone" dataKey="lower" stroke="#93c5fd" name="Lower band" dot={false} strokeDasharray="4 4" />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="text-xs text-slate-500 mt-2">
-              Model: {forecast.model}. {forecast.metrics ? `MAE=${forecast.metrics.mae}, RMSE=${forecast.metrics.rmse}, MAPE=${forecast.metrics.mape_percent}% (holdout).` : 'No holdout metrics (insufficient history).'}
-            </div>
-          </>
-        ) : <div className="text-slate-500">Select a part to view forecast.</div>}
-      </div>
+        <div className="h-96">
+          {chartData.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                <XAxis dataKey="week" tick={{ fontSize: 10 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Legend />
+                <Area type="monotone" dataKey="upper" stroke="none" fill="#bfdbfe" name="Upper band" />
+                <Area type="monotone" dataKey="lower" stroke="none" fill="#ffffff" name="Lower band" />
+                <Line type="monotone" dataKey="actual" stroke="#1f2937" name="Actual demand" dot={false} strokeWidth={2} />
+                <Line type="monotone" dataKey="forecast" stroke="#2f6fed" name="Forecast" dot={false} strokeWidth={2} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          ) : <EmptyState title="No forecast data" detail="Select a part with demand history." />}
+        </div>
+      </Panel>
     </div>
   )
 }

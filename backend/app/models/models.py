@@ -23,6 +23,7 @@ class Part(Base):
     name = Column(String, nullable=False)
     category = Column(String, nullable=True)
     unit_cost = Column(Float, default=0.0)
+    currency = Column(String, default='USD')  # source currency for unit_cost
     supplier_id = Column(Integer, ForeignKey('suppliers.id'), nullable=True)
     is_active = Column(Boolean, default=True)
     lead_time_days_default = Column(Integer, default=14)
@@ -67,6 +68,7 @@ class PurchaseOrder(Base):
     expected_date = Column(Date, nullable=False)
     status = Column(String, default='open')  # open, received, cancelled, deferred
     unit_cost = Column(Float, default=0.0)
+    currency = Column(String, default='USD')  # source currency
 
     part = relationship('Part')
     supplier = relationship('Supplier', back_populates='purchase_orders')
@@ -147,9 +149,22 @@ class OutcomeRecord(Base):
     decision_id = Column(Integer, ForeignKey('decision_records.id'), nullable=False)
     actual_shortage_qty = Column(Float, nullable=True)
     actual_cost = Column(Float, nullable=True)
+    actual_cost_currency = Column(String, default='INR')
     actual_implementation_date = Column(Date, nullable=True)
     prediction_error = Column(JSON, nullable=True)
     notes = Column(Text, nullable=True)
     recorded_at = Column(DateTime, default=datetime.utcnow)
 
     decision = relationship('DecisionRecord')
+
+
+class FxRate(Base):
+    __tablename__ = 'fx_rates'
+    id = Column(Integer, primary_key=True, index=True)
+    base_currency = Column(String, nullable=False)   # e.g. USD
+    quote_currency = Column(String, nullable=False)  # e.g. INR
+    rate = Column(Float, nullable=False)             # 1 base = rate quote
+    source = Column(String, nullable=False)          # e.g. "synthetic_demo_rate"
+    effective_date = Column(Date, nullable=False)
+    is_synthetic = Column(Boolean, default=True)
+    notes = Column(Text, nullable=True)

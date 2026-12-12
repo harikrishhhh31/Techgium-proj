@@ -3,7 +3,7 @@ from datetime import date, timedelta, datetime
 from sqlalchemy.orm import Session
 from app.models.models import (
     Supplier, Part, BOMItem, Inventory, PurchaseOrder, SupplierLeadTime,
-    DemandHistory, EngineeringChangeRequest, DepartmentConstraint, DecisionRecord, OutcomeRecord
+    DemandHistory, EngineeringChangeRequest, DepartmentConstraint, DecisionRecord, OutcomeRecord, FxRate
 )
 
 SYNTHETIC_LABEL = 'synthetic'
@@ -27,11 +27,23 @@ def seed(db: Session, force: bool = False):
         db.query(BOMItem).delete()
         db.query(Part).delete()
         db.query(Supplier).delete()
+        db.query(FxRate).delete()
         db.commit()
 
     random.seed(42)
     today = date.today()
     start_hist = today - timedelta(weeks=52)
+
+    # Synthetic demo FX rate (explicitly labeled). Not a live market rate.
+    db.add(FxRate(
+        base_currency='USD',
+        quote_currency='INR',
+        rate=83.50,
+        source='synthetic_demo_reference_rate',
+        effective_date=date(2026, 1, 1),
+        is_synthetic=True,
+        notes='Synthetic demo USD->INR reference rate for local demonstration only. Replace with verified historical rates for real use.'
+    ))
 
     suppliers = [
         Supplier(name='Apex Components', code='SUP-APEX', contact_email='sales@apex.example', reliability_score=0.92, region='North America'),

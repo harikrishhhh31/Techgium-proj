@@ -165,3 +165,45 @@ def test_conflict_detection_missing_fields():
     assert c['summary']['total'] >= 1
     types = [x['type'] for x in c['conflicts']]
     assert 'missing_information' in types
+
+
+def test_inr_conversion_metadata():
+    s = client.get('/api/dashboard/summary').json()
+    m = s['open_po_value_money']
+    assert m['currency_original'] == 'USD'
+    assert m['currency_display'] == 'INR'
+    assert m['fx_rate'] and m['fx_source'] and m['fx_effective_date']
+    assert abs(m['amount_inr'] - s['open_po_value'] * m['fx_rate']) < 0.05
+    # non-financial fields are never converted
+    assert 'ecr_counts' in s and 'active_conflicts' in s
+
+
+def test_fx_rates_endpoint():
+    r = client.get('/api/fx-rates')
+    assert r.status_code == 200
+    data = r.json()
+    assert data['display_currency'] == 'INR'
+    assert data['latest']['base_currency'] == 'USD'
+    assert data['latest']['quote_currency'] == 'INR'
+    assert data['latest']['rate'] > 0
+    assert any(x['is_synthetic'] for x in data['rates'])
+
+
+def test_master_data_money_fields():
+    parts = client.get('/api/parts').json()
+    assert parts and 'unit_cost_money' in parts[0]
+    assert parts[0]['unit_cost_money']['currency_display'] == 'INR'
+    inv = client.get('/api/inventory').json()
+    assert inv and 'inventory_value_money' in inv[0]
+    pos = client.get('/api/purchase-orders').json()
+    assert pos and 'line_value_money' in pos[0]
+
+
+def test_analysis_includes_inr_and_consistency():
+    ecr_id = client.get('/api/ecrs').json()[0]['id']
+    data = client.post(f'/api/ecrs/{ecr_id}/analyze').json()
+    assert data['impact']['currency_meta']['display_currency'] == 'INR'
+    assert data['scenarios']['currency_meta']['display_currency'] == 'INR'
+    for s in data['scenarios']['scenarios']:
+        assert 'total_material_cost_money' in s
+    assert data['brief']['consistency_check']['passed'] is True

@@ -13,8 +13,48 @@ from app.services.forecasting import forecast_demand, predict_shortage, forecast
 from app.services.optimization import generate_scenarios
 from app.services.conflicts import detect_conflicts
 from app.services.ai_integration import extract_change_request, generate_decision_brief
+from app.services.currency import money, get_fx_rate
 
 router = APIRouter()
+
+
+def _enrich_impact_money(db: Session, impact: dict) -> dict:
+    if not impact:
+        return impact
+    fx = get_fx_rate(db, 'USD', 'INR')
+    impact = {**impact, 'currency_meta': {'source_currency': 'USD', 'display_currency': 'INR', 'fx': fx, 'note': 'Financial values calculated deterministically in source currency; INR conversion uses stored FX metadata.'}}
+    exp = dict(impact.get('exposure') or {})
+    if 'obsolete_exposure_value' in exp:
+        exp['obsolete_exposure_value_money'] = money(db, exp.get('obsolete_exposure_value'), 'USD')
+    if 'old_open_po_exposure_value' in exp:
+        exp['old_open_po_exposure_value_money'] = money(db, exp.get('old_open_po_exposure_value'), 'USD')
+    impact['exposure'] = exp
+    # enrich PO line values
+    for side in ('old_part', 'new_part'):
+        rows = []
+        for po in (impact.get('open_purchase_orders', {}) or {}).get(side, []) or []:
+            po2 = dict(po)
+            po2['line_value_money'] = money(db, po.get('line_value'), po.get('currency', 'USD') or 'USD')
+            rows.append(po2)
+        impact.setdefault('open_purchase_orders', {})[side] = rows
+    return impact
+
+
+def _enrich_scenarios_money(db: Session, scenarios_payload: dict) -> dict:
+    if not scenarios_payload:
+        return scenarios_payload
+    fx = get_fx_rate(db, 'USD', 'INR')
+    out = dict(scenarios_payload)
+    out['currency_meta'] = {'source_currency': 'USD', 'display_currency': 'INR', 'fx': fx}
+    new_scenarios = []
+    for s in out.get('scenarios', []) or []:
+        s2 = dict(s)
+        for field in ('total_material_cost', 'obsolete_cost', 'expedite_cost', 'cancel_cost'):
+            if field in s2:
+                s2[f'{field}_money'] = money(db, s2.get(field), 'USD')
+        new_scenarios.append(s2)
+    out['scenarios'] = new_scenarios
+    return out
 
 @router.get('/health')
 def health():
@@ -24,7 +64,17 @@ def health():
 @router.get('/parts')
 def list_parts(db: Session = Depends(get_db)):
     parts = db.query(Part).all()
-    return [{'id':p.id,'part_number':p.part_number,'name':p.name,'category':p.category,'unit_cost':p.unit_cost,'supplier_id':p.supplier_id,'lead_time_days_default':p.lead_time_days_default} for p in parts]
+    return [{
+        'id': p.id,
+        'part_number': p.part_number,
+        'name': p.name,
+        'category': p.category,
+        'unit_cost': p.unit_cost,
+        'currency': getattr(p, 'currency', 'USD') or 'USD',
+        'unit_cost_money': money(db, p.unit_cost, getattr(p, 'currency', 'USD') or 'USD'),
+        'supplier_id': p.supplier_id,
+        'lead_time_days_default': p.lead_time_days_default,
+    } for p in parts]
 
 @router.get('/bom')
 def list_bom(db: Session = Depends(get_db)):
@@ -46,27 +96,46 @@ def list_bom(db: Session = Depends(get_db)):
 @router.get('/inventory')
 def list_inventory(db: Session = Depends(get_db)):
     rows = db.query(Inventory).all()
-    return [{
-        'id': i.id, 'part_id': i.part_id,
-        'part_number': i.part.part_number if i.part else None,
-        'part_name': i.part.name if i.part else None,
-        'on_hand': i.on_hand, 'reserved': i.reserved, 'safety_stock': i.safety_stock,
-        'in_transit': i.in_transit, 'available': i.on_hand - i.reserved, 'location': i.location
-    } for i in rows]
+    out = []
+    for i in rows:
+        part = i.part
+        unit_cost = part.unit_cost if part else 0.0
+        cur = (getattr(part, 'currency', 'USD') or 'USD') if part else 'USD'
+        total_qty = (i.on_hand or 0) + (i.in_transit or 0)
+        value_original = total_qty * unit_cost
+        out.append({
+            'id': i.id, 'part_id': i.part_id,
+            'part_number': part.part_number if part else None,
+            'part_name': part.name if part else None,
+            'on_hand': i.on_hand, 'reserved': i.reserved, 'safety_stock': i.safety_stock,
+            'in_transit': i.in_transit, 'available': i.on_hand - i.reserved, 'location': i.location,
+            'unit_cost': unit_cost,
+            'currency': cur,
+            'inventory_value_money': money(db, value_original, cur),
+        })
+    return out
 
 @router.get('/purchase-orders')
 def list_pos(db: Session = Depends(get_db)):
     rows = db.query(PurchaseOrder).order_by(PurchaseOrder.expected_date.desc()).all()
-    return [{
-        'id': po.id, 'po_number': po.po_number, 'part_id': po.part_id,
-        'part_number': po.part.part_number if po.part else None,
-        'supplier_id': po.supplier_id,
-        'supplier_name': po.supplier.name if po.supplier else None,
-        'quantity': po.quantity, 'quantity_received': po.quantity_received,
-        'open_qty': po.quantity - po.quantity_received,
-        'order_date': po.order_date.isoformat(), 'expected_date': po.expected_date.isoformat(),
-        'status': po.status, 'unit_cost': po.unit_cost
-    } for po in rows]
+    out = []
+    for po in rows:
+        cur = getattr(po, 'currency', 'USD') or 'USD'
+        open_qty = po.quantity - po.quantity_received
+        line_value = open_qty * po.unit_cost
+        out.append({
+            'id': po.id, 'po_number': po.po_number, 'part_id': po.part_id,
+            'part_number': po.part.part_number if po.part else None,
+            'supplier_id': po.supplier_id,
+            'supplier_name': po.supplier.name if po.supplier else None,
+            'quantity': po.quantity, 'quantity_received': po.quantity_received,
+            'open_qty': open_qty,
+            'order_date': po.order_date.isoformat(), 'expected_date': po.expected_date.isoformat(),
+            'status': po.status, 'unit_cost': po.unit_cost,
+            'currency': cur,
+            'line_value_money': money(db, line_value, cur),
+        })
+    return out
 
 @router.get('/suppliers')
 def list_suppliers(db: Session = Depends(get_db)):
@@ -74,6 +143,20 @@ def list_suppliers(db: Session = Depends(get_db)):
     return [{
         'id': s.id, 'name': s.name, 'code': s.code, 'reliability_score': s.reliability_score, 'region': s.region
     } for s in rows]
+
+@router.get('/fx-rates')
+def list_fx_rates(db: Session = Depends(get_db)):
+    from app.models.models import FxRate
+    rows = db.query(FxRate).order_by(FxRate.effective_date.desc()).all()
+    return {
+        'display_currency': 'INR',
+        'latest': get_fx_rate(db, 'USD', 'INR'),
+        'rates': [{
+            'id': r.id, 'base_currency': r.base_currency, 'quote_currency': r.quote_currency,
+            'rate': r.rate, 'source': r.source, 'effective_date': r.effective_date.isoformat(),
+            'is_synthetic': r.is_synthetic, 'notes': r.notes
+        } for r in rows]
+    }
 
 @router.get('/demand-history')
 def demand_history(part_id: Optional[int] = None, limit: int = 200, db: Session = Depends(get_db)):
@@ -165,6 +248,8 @@ async def analyze_ecr(ecr_id: int, demand_multiplier: float = 1.0, lead_time_del
         forecast = predict_shortage(db, ecr_id, horizon_weeks=26, demand_multiplier=demand_multiplier, lead_time_delta_days=lead_time_delta_days, effective_date_override=effective_date)
         scenarios = generate_scenarios(db, ecr_id, demand_multiplier=demand_multiplier, lead_time_delta_days=lead_time_delta_days, effective_date_override=effective_date)
         conflicts = detect_conflicts(db, ecr_id, effective_date_override=effective_date)
+        impact = _enrich_impact_money(db, impact)
+        scenarios = _enrich_scenarios_money(db, scenarios)
         brief = await generate_decision_brief({'ecr': _ecr_to_dict(ecr), 'impact': impact, 'forecast': forecast, 'scenarios': scenarios, 'conflicts': conflicts})
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -317,7 +402,7 @@ def dashboard_summary(db: Session = Depends(get_db)):
     decisions = db.query(DecisionRecord).all()
     pos = db.query(PurchaseOrder).filter(PurchaseOrder.status=='open').all()
     inv = db.query(Inventory).all()
-    # compute simple aggregates
+    # compute simple aggregates (source currency assumed USD from master data)
     total_open_po_value = sum((p.quantity - p.quantity_received) * p.unit_cost for p in pos)
     total_inventory_value = 0.0
     for i in inv:
@@ -332,6 +417,7 @@ def dashboard_summary(db: Session = Depends(get_db)):
                 conflict_count += c['summary']['total']
             except Exception:
                 pass
+    fx = get_fx_rate(db, 'USD', 'INR')
     return {
         'ecr_counts': {
             'total': len(ecrs),
@@ -348,6 +434,9 @@ def dashboard_summary(db: Session = Depends(get_db)):
         'open_po_count': len(pos),
         'open_po_value': round(total_open_po_value,2),
         'inventory_value': round(total_inventory_value,2),
+        'open_po_value_money': money(db, total_open_po_value, 'USD'),
+        'inventory_value_money': money(db, total_inventory_value, 'USD'),
+        'fx': fx,
         'active_conflicts': conflict_count,
         'generated_at': __import__('datetime').datetime.utcnow().isoformat()
     }

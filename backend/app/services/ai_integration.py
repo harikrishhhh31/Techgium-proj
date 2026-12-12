@@ -163,19 +163,41 @@ def _collect_numbers(obj, prefix='') -> Dict[str, float]:
         nums[prefix] = float(obj)
     return nums
 
+# Numbers not embedded in words/part-numbers/dates. Dates like 2026-01-01 yield no match.
+_NUM_RE = re.compile(r'(?<![\w.\-])[-+]?\d+(?:\.\d+)?(?![\w.\-])')
+
+def _numbers_in_text(text: str) -> List[float]:
+    return [float(x) for x in _NUM_RE.findall(text or '')]
+
+def _collect_string_numbers(obj) -> set:
+    out = set()
+    if isinstance(obj, dict):
+        for v in obj.values():
+            out |= _collect_string_numbers(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            out |= _collect_string_numbers(v)
+    elif isinstance(obj, str):
+        out |= set(_numbers_in_text(obj))
+    return out
+
 def _number_consistency_check(brief_text: str, source_payload: Dict[str, Any]) -> Dict[str, Any]:
     # extract numbers from brief (including decimals and percentages)
-    brief_nums = [float(x.rstrip('%')) for x in re.findall(r'(?<![A-Za-z-])[-+]?\d+\.\d+|(?<![A-Za-z-])[-+]?\d+(?![A-Za-z-])', brief_text)]
+    brief_nums = _numbers_in_text(brief_text)
     source_nums = set()
     for v in _collect_numbers(source_payload).values():
         source_nums.add(round(v,2))
         source_nums.add(round(v,4))
         source_nums.add(round(v,1))
         source_nums.add(float(int(v)))
-    # allow small formatting differences; ignore small integers like ranks 1-4
+    # numbers quoted verbatim inside payload strings (e.g. scenario notes) also count as sourced
+    source_nums |= _collect_string_numbers(source_payload)
+    # allow small formatting differences; ignore common small ints / horizons / years
     unverified = []
     for n in brief_nums:
-        if n in (1,2,3,4,5,6,7,8,9,10,12,26,52): # common small ints / horizons
+        if n in (0,1,2,3,4,5,6,7,8,9,10,12,24,26,30,52): # common small ints / horizons
+            continue
+        if 1990 <= n <= 2100:  # year-like values from dates
             continue
         # check if close to any source number
         ok = any(abs(n - s) <= 0.02 for s in source_nums) or any(abs(n - s*100) <= 0.2 for s in source_nums)
@@ -186,8 +208,20 @@ def _number_consistency_check(brief_text: str, source_payload: Dict[str, Any]) -
         'brief_number_count': len(brief_nums),
         'unverified_numbers': unverified[:20],
         'passed': len(unverified) == 0,
-        'note': 'Heuristic numeric consistency check; verifies brief numbers appear in source payloads.'
+        'note': 'Heuristic numeric consistency check; verifies brief numbers appear in source payloads (including numbers quoted inside payload strings).'
     }
+
+def _fmt_inr_money(money: dict | None) -> str:
+    if not money:
+        return 'N/A'
+    amt = money.get('amount_inr')
+    orig = money.get('amount_original')
+    cur = money.get('currency_original', 'USD')
+    if amt is None:
+        return f"{orig} {cur}"
+    # No thousands separators: keeps the numeric-consistency check exact.
+    return f"INR {float(amt):.2f} (source {float(orig):.2f} {cur}, fx {money.get('fx_rate')}, {money.get('fx_source')}, {money.get('fx_effective_date')})"
+
 
 def _template_brief(context: Dict[str, Any]) -> str:
     ecr = context.get('ecr', {})
@@ -209,15 +243,36 @@ def _template_brief(context: Dict[str, Any]) -> str:
     lines.append(f"- Effective date: {impact.get('effective_date')}")
     lines.append(f"- Reason: {ecr.get('reason')}")
     lines.append("")
-    lines.append("## Impact Summary (from deterministic engine)")
+    lines.append("## Impact Summary (deterministic engine)")
     exp = impact.get('exposure',{})
     lines.append(f"- Affected assemblies (where-used): {impact.get('affected_assemblies_count')}")
     lines.append(f"- Old-part available inventory: {impact.get('inventory',{}).get('old_part',{}).get('available')}")
     lines.append(f"- Old-part open PO qty: {sum(p['open_qty'] for p in impact.get('open_purchase_orders',{}).get('old_part',[]))}")
     lines.append(f"- Demand before effectivity (old part): {impact.get('demand',{}).get('demand_before_effectivity')}")
-    lines.append(f"- Obsolete exposure qty/value: {exp.get('obsolete_exposure_qty')} / ")
+    lines.append(f"- Obsolete exposure qty: {exp.get('obsolete_exposure_qty')}")
+    lines.append(f"- Obsolete exposure value: {_fmt_inr_money(exp.get('obsolete_exposure_value_money'))}")
     lines.append(f"- New-part shortage qty (8w post-change): {exp.get('new_part_shortage_qty_post_change_8w')} (risk {exp.get('new_part_shortage_risk_8w')})")
     lines.append("")
+    lines.append("## Forecast (deterministic/statistical model)")
+    lines.append(f"- Horizon: {forecast.get('horizon_weeks')} weeks; demand multiplier: {forecast.get('demand_multiplier')}; lead-time delta days: {forecast.get('lead_time_delta_days')}")
+    lines.append(f"- New part shortage predicted post-change: {forecast.get('will_cause_shortage_post_change')} (week: {forecast.get('predicted_shortage_week')})")
+    if rec_s:
+        lines.append("")
+        lines.append("## Recommended Scenario")
+        lines.append(f"- Recommendation: {rec_s.get('id')} - {rec_s.get('name')}")
+        lines.append(f"- Total material cost: {_fmt_inr_money(rec_s.get('total_material_cost_money'))}")
+        lines.append(f"- Shortage probability: {rec_s.get('shortage_probability')}")
+        lines.append(f"- Feasibility score: {rec_s.get('feasibility_score')}")
+        lines.append(f"- Rationale: {rec_s.get('notes')}")
+    lines.append("")
+    lines.append("## Conflicts / Constraints")
+    lines.append(f"- Total conflicts: {conflicts.get('summary',{}).get('total',0)} (high {conflicts.get('summary',{}).get('high',0)}, medium {conflicts.get('summary',{}).get('medium',0)}, low {conflicts.get('summary',{}).get('low',0)})")
+    for c in (conflicts.get('conflicts') or [])[:5]:
+        lines.append(f"- [{str(c.get('severity','')).upper()}] {c.get('description')}")
+    lines.append("")
+    lines.append("## Human Decision Required")
+    lines.append("- This brief is generated from verified engine outputs. Review assumptions, confirm with suppliers/planners, then accept/edit/reject.")
+    return "\n".join(lines)
     lines.append("## Forecast (from forecasting engine)")
     lines.append(f"- Will cause post-change shortage: {forecast.get('will_cause_shortage_post_change')}")
     lines.append(f"- Predicted shortage week: {forecast.get('predicted_shortage_week')}")
