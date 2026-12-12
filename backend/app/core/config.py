@@ -1,0 +1,17 @@
+from pydantic_settings import BaseSettings
+from typing import Optional
+
+class Settings(BaseSettings):
+    APP_NAME: str = "TECHgium ECM Platform"
+    DATABASE_URL: str = "sqlite:///./techgium.db"
+    OPENAI_API_KEY: Optional[str] = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000,http://localhost:8080"
+    ENV: str = "development"
+
+    class Config:
+        env_file = ".env"
+        extra = "ignore"
+
+settings = Settings()
