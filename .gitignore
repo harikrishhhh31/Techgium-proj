@@ -55,3 +55,4 @@ Thumbs.db
 # TypeScript build info
 *.tsbuildinfo
 frontend/tsconfig.tsbuildinfo
+frontend/package-lock.json

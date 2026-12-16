@@ -3,11 +3,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.session import engine, Base, SessionLocal
 from app.api.routes import router
+from app.modules import REGISTERED_MODULES
 from app.seed.seed_data import seed
 
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title=settings.APP_NAME)
+app.state.modules = REGISTERED_MODULES
 
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(',') if o.strip()]
 app.add_middleware(
