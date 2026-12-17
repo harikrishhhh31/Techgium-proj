@@ -2,7 +2,6 @@ import os
 import sys
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +11,12 @@ if TEST_DB.exists():
     TEST_DB.unlink()
 os.environ['DATABASE_URL'] = f'sqlite:///{TEST_DB.as_posix()}'
 os.environ['OPENAI_API_KEY'] = ''  # force deterministic fallback
+os.environ.setdefault('AUTH_SESSION_JWT_SECRET', 'test-secret-0123456789abcdef0123456789abcdef')
+os.environ.setdefault('AUTH_PUBLIC_ORIGIN', 'https://app.test')
+os.environ.setdefault('AUTH_LOGIN_ORIGIN', 'https://auth.app.test')
+os.environ.setdefault('AUTH_PLANNER_ORIGIN', 'https://planner.app.test')
+os.environ.setdefault('AUTH_CHANGE_ORIGIN', 'https://ecm.app.test')
+os.environ.setdefault('AUTH_RESOURCE_ORIGIN', 'https://resource.app.test')
 
 # ensure backend on path
 BACKEND = Path(__file__).resolve().parents[1]
@@ -19,43 +24,108 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
+
 from app.db.session import SessionLocal
 from app.main import app
-from app.modules.auth.oidc import get_keycloak
-from app.modules.auth.tests.test_oidc import login, mock_keycloak
+from app.modules.auth.config import auth_settings
+from app.modules.auth.models import AuthUser, LoginThrottle
+from app.modules.auth.security import hash_password
 
 from .sample_data import create_sample_data
+
+PASSWORD = 'test-pass-123'
+ROLE_EMAIL = {
+    'planner': 'plan@dev.com',
+    'change_manager': 'change@dev.com',
+    'resource_manager': 'res@dev.com',
+}
 
 
 @pytest.fixture(scope='module')
 def sample_data():
+    auth_settings.cache_clear()
     with SessionLocal() as db:
         create_sample_data(db)
+        db.execute(delete(LoginThrottle))
+        for role, email in ROLE_EMAIL.items():
+            user = db.get(AuthUser, email)
+            if user is None:
+                db.add(AuthUser(email=email, role=role, password_hash=hash_password(PASSWORD), is_active=True))
+            else:
+                user.role = role
+                user.password_hash = hash_password(PASSWORD)
+                user.is_active = True
+        db.commit()
 
 
 @pytest.fixture
-def raw_client(monkeypatch, mock_keycloak):
-    monkeypatch.setitem(app.dependency_overrides, get_keycloak, lambda: mock_keycloak.oidc)
-    with TestClient(app, base_url='https://app.test', follow_redirects=False) as client:
+def raw_client(sample_data):
+    with TestClient(app, base_url='https://auth.app.test', follow_redirects=False) as client:
         yield client
 
 
-def authenticated_client(raw_client, mock_keycloak, role):
-    mock_keycloak.provider.role = role
-    login(SimpleNamespace(client=raw_client, provider=mock_keycloak.provider, cookie=mock_keycloak.cookie))
-    session = raw_client.get('/api/auth/v1/session').json()
-    raw_client.headers['X-CSRF-Token'] = session['csrf_token']
-    return raw_client
+def _handoff_code(resp):
+    import re
+    m = re.search(r'name="code" value="([^"]+)"', resp.text)
+    assert m, resp.text[:500]
+    action = re.search(r'action="([^"]+)"', resp.text).group(1)
+    return action, m.group(1)
+
+
+class _AuthedClient:
+    def __init__(self, client: TestClient, csrf: str):
+        self._client = client
+        self.headers = {'X-CSRF-Token': csrf}
+
+    def get(self, url, *a, **kw):
+        kw.setdefault('headers', {})
+        return self._client.get(url, *a, **kw)
+
+    def post(self, url, *a, **kw):
+        headers = {**self.headers, **kw.pop('headers', {})}
+        return self._client.post(url, *a, headers=headers, **kw)
+
+    def put(self, url, *a, **kw):
+        headers = {**self.headers, **kw.pop('headers', {})}
+        return self._client.put(url, *a, headers=headers, **kw)
+
+    def patch(self, url, *a, **kw):
+        headers = {**self.headers, **kw.pop('headers', {})}
+        return self._client.patch(url, *a, headers=headers, **kw)
+
+    def delete(self, url, *a, **kw):
+        headers = {**self.headers, **kw.pop('headers', {})}
+        return self._client.delete(url, *a, headers=headers, **kw)
+
+
+def authenticated_client(role):
+    email = ROLE_EMAIL[role]
+    with TestClient(app, base_url='https://auth.app.test', follow_redirects=False) as login_client:
+        resp = login_client.post('/api/auth/v1/login', data={'email': email, 'password': PASSWORD})
+        assert resp.status_code == 200, resp.text
+        action, code = _handoff_code(resp)
+    origin = action.rsplit('/api/auth/v1/login/handoff', 1)[0]
+    client = TestClient(app, base_url=origin, follow_redirects=False)
+    finish = client.post('/api/auth/v1/login/handoff', data={'code': code}, headers={'Origin': 'https://auth.app.test'}, follow_redirects=False)
+    assert finish.status_code == 303, finish.text
+    session = client.get('/api/auth/v1/session')
+    assert session.status_code == 200, session.text
+    return _AuthedClient(client, session.json()['csrf_token'])
 
 
 @pytest.fixture
-def client(raw_client, mock_keycloak, sample_data):
-    return authenticated_client(raw_client, mock_keycloak, "planner")
+def client(sample_data):
+    c = authenticated_client('planner')
+    yield c
+    c._client.close()
 
 
 @pytest.fixture
-def change_client(raw_client, mock_keycloak, sample_data):
-    return authenticated_client(raw_client, mock_keycloak, "change_manager")
+def change_client(sample_data):
+    c = authenticated_client('change_manager')
+    yield c
+    c._client.close()
 
 
 def test_health(raw_client):

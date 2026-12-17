@@ -1,105 +1,97 @@
-"""Transfer authenticated sessions to the assigned workspace's host."""
+"""Transfer authenticated sessions to the assigned workspace origin."""
 
-import secrets
+from __future__ import annotations
+
 from html import escape
-from ipaddress import ip_address
-from time import time
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import delete
-from sqlalchemy.orm import Session
 
-from .config import CookieSettings
-from .models import AuthSession, LocalSession, WorkspaceHandoff
-from .session_cookie import NO_STORE, issue_session_cookie, request_origin, session_digest, set_session_cookie
-
-HANDOFF_LIFETIME = 60
+from .config import AuthSettings
+from .security import decode_handoff_token, issue_handoff_token
+from .session_cookie import NO_STORE, clear_auth_cookie, issue_auth_cookie, request_origin
 
 
-def require_allowed_origin(request: Request, settings: CookieSettings) -> str:
+def require_allowed_origin(request: Request, settings: AuthSettings) -> str:
     origin = request_origin(request)
-    if settings.auth_provider == "local":
-        try:
-            loopback = request.client is not None and ip_address(request.client.host).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
-            raise HTTPException(403, "Local password sign-in requires a loopback connection")
-    if settings.base_origin and origin not in {
-        settings.base_origin, settings.login_origin, *settings.workspace_origins.values(),
-    }:
+    allowed = {value for value in [settings.base_origin, settings.login_origin, *settings.workspace_origins.values()] if value}
+    if allowed and origin not in allowed:
         raise HTTPException(403, "Unknown ECM Platform origin")
     return origin
 
 
-def workspace_role(settings: CookieSettings, origin: str) -> str | None:
+def workspace_role(settings: AuthSettings, origin: str) -> str | None:
     return next((role for role, value in settings.workspace_origins.items() if origin == value), None)
 
 
+def role_destination(settings: AuthSettings, role: str) -> str | None:
+    return settings.workspace_origins.get(role)
+
+
 def start_session(
-    request: Request, db: Session, settings: CookieSettings, session: AuthSession | LocalSession,
-    subject: str, role: str | None,
+    request: Request,
+    settings: AuthSettings,
+    *,
+    subject: str,
+    role: str,
 ) -> Response:
     origin = request_origin(request)
-    if role is None or settings.workspace_origins[role] == origin:
-        response = RedirectResponse(settings.auth_cookie_path.rstrip("/") + "/", 303, headers=NO_STORE)
-        issue_session_cookie(response, settings, session_id=session.id, subject=subject, origin=origin,
-                             role=role, expires_at=session.expires_at)
-    else:
-        response = _handoff_page(request, db, settings, session.id, role, origin, settings.workspace_origins[role])
-    db.commit()
-    return response
+    destination = role_destination(settings, role) or origin
+    if destination == origin:
+        response = RedirectResponse(settings.auth_cookie_path.rstrip("/") + "/" or "/", status_code=303, headers=NO_STORE)
+        issue_auth_cookie(response, settings, subject=subject, role=role, origin=origin)
+        return response
 
-
-def _handoff_page(
-    request: Request, db: Session, settings: CookieSettings, session_id: str, role: str,
-    source: str, destination: str,
-) -> Response:
-    now = int(time())
-    code = secrets.token_urlsafe(32)
-    db.execute(delete(WorkspaceHandoff).where(WorkspaceHandoff.expires_at <= now))
-    db.add(WorkspaceHandoff(
-        id=session_digest(code), session_id=session_id, provider=settings.auth_provider, role=role,
-        source_origin=source, destination_origin=destination, expires_at=now + HANDOFF_LIFETIME,
-    ))
-    url = destination + request.url_for("finish_workspace_sign_in").path
-    nonce = secrets.token_urlsafe(24)
-    response = HTMLResponse(f"""<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<title>Opening your workspace · ECM Platform</title>
-<form id="handoff" method="post" action="{escape(url)}">
-  <input type="hidden" name="code" value="{escape(code)}">
-  <button type="submit">Continue to workspace</button>
-</form>
-<script nonce="{nonce}">document.getElementById('handoff').submit()</script>
-</html>""", headers={
-        **NO_STORE,
-        "Referrer-Policy": "strict-origin",
-        "Content-Security-Policy": (
-            f"default-src 'none'; script-src 'nonce-{nonce}'; form-action {destination}; "
-            "frame-ancestors 'none'; base-uri 'none'"
-        ),
-        "X-Content-Type-Options": "nosniff",
-    })
-    set_session_cookie(response, settings, "", 0)
-    return response
-
-
-def take_handoff(request: Request, db: Session, settings: CookieSettings, code: str) -> WorkspaceHandoff:
-    origin = require_allowed_origin(request, settings)
-    now = int(time())
-    handoff = db.get(WorkspaceHandoff, session_digest(code))
-    if (
-        handoff is None or handoff.expires_at <= now or handoff.provider != settings.auth_provider
-        or handoff.destination_origin != origin or handoff.source_origin != request.headers.get("origin")
-        or handoff.role != workspace_role(settings, origin)
-    ):
-        raise HTTPException(401, "Invalid or expired sign-in transfer")
-    consumed = db.execute(
-        delete(WorkspaceHandoff).where(WorkspaceHandoff.id == handoff.id).execution_options(synchronize_session=False)
+    handoff = issue_handoff_token(
+        settings=settings,
+        subject=subject,
+        role=role,
+        source_origin=origin,
+        destination_origin=destination,
     )
-    if not consumed.rowcount:
-        raise HTTPException(401, "Invalid or expired sign-in transfer")
-    return handoff
+    url = destination + request.url_for("finish_workspace_sign_in").path
+    nonce = "handoff"  # static CSP nonce not needed for inline script with nonce attr; keep simple
+    # Use a random-looking nonce per response.
+    import secrets
+    nonce = secrets.token_urlsafe(16)
+    response = HTMLResponse(
+        f"""<!doctype html>
+<html lang=\"en\">
+<meta charset=\"utf-8\">
+<title>Opening your workspace · ECM Platform</title>
+<form id=\"handoff\" method=\"post\" action=\"{escape(url)}\">
+  <input type=\"hidden\" name=\"code\" value=\"{escape(handoff)}\">
+  <button type=\"submit\">Continue to workspace</button>
+</form>
+<script nonce=\"{nonce}\">document.getElementById('handoff').submit()</script>
+</html>""",
+        headers={
+            **NO_STORE,
+            "Referrer-Policy": "strict-origin",
+            "Content-Security-Policy": (
+                f"default-src 'none'; script-src 'nonce-{nonce}'; form-action {destination}; "
+                "frame-ancestors 'none'; base-uri 'none'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+    clear_auth_cookie(response, settings)
+    return response
+
+
+def complete_handoff(request: Request, settings: AuthSettings, code: str) -> dict:
+    destination = require_allowed_origin(request, settings)
+    source_origin = request.headers.get("origin")
+    role = workspace_role(settings, destination)
+    try:
+        claims = decode_handoff_token(
+            settings=settings,
+            token=code,
+            destination_origin=destination,
+            source_origin=source_origin,
+        )
+    except ValueError as exc:
+        raise HTTPException(401, "Invalid or expired sign-in transfer") from exc
+    if role and claims.get("role") != role:
+        raise HTTPException(403, "Account is not authorized for this workspace")
+    return claims

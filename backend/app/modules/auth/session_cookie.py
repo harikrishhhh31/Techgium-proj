@@ -1,73 +1,50 @@
-"""Host-only cookies carrying an application-signed session JWT."""
+"""Host-only cookies carrying an application-signed access JWT."""
 
-import secrets
-from hashlib import sha256
-from time import time
+from __future__ import annotations
 
-import jwt
-from fastapi import HTTPException, Request, Response
+from fastapi import Request, Response
 
-from .config import CookieSettings
+from .config import AuthSettings
+from .security import decode_access_token, issue_access_token
 
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-SESSION_TYPE = "ecm-session+jwt"
-LOCAL_KEY = secrets.token_bytes(32)
 
 
 def request_origin(request: Request) -> str:
     return f"{request.url.scheme}://{request.url.netloc}"
 
 
-def session_digest(value: str) -> str:
-    return sha256(value.encode()).hexdigest()
-
-
-def set_session_cookie(response: Response, settings: CookieSettings, value: str, max_age: int) -> None:
+def set_auth_cookie(response: Response, settings: AuthSettings, value: str, max_age: int) -> None:
     response.set_cookie(
-        settings.auth_cookie_name, value, max_age=max_age,
-        path=settings.auth_cookie_path, secure=True, httponly=True, samesite="lax",
+        settings.auth_cookie_name,
+        value,
+        max_age=max_age,
+        path=settings.auth_cookie_path,
+        secure=True,
+        httponly=True,
+        samesite="lax",
     )
 
 
-def _signing_key(settings: CookieSettings) -> bytes:
-    if settings.auth_session_jwt_secret:
-        return settings.auth_session_jwt_secret.get_secret_value().encode()
-    if settings.auth_provider == "local":
-        return LOCAL_KEY
-    raise HTTPException(503, "Session signing key is unavailable")
+def clear_auth_cookie(response: Response, settings: AuthSettings) -> None:
+    set_auth_cookie(response, settings, "", 0)
 
 
-def issue_session_cookie(
-    response: Response, settings: CookieSettings, *, session_id: str, subject: str,
-    origin: str, role: str | None, expires_at: int,
-) -> None:
-    now = int(time())
-    token = jwt.encode(
-        {
-            "iss": settings.login_origin or "ecm-platform",
-            "aud": origin, "sub": subject, "jti": session_id,
-            "provider": settings.auth_provider, "role": role or "",
-            "iat": now, "exp": expires_at,
-        },
-        _signing_key(settings), algorithm="HS256", headers={"typ": SESSION_TYPE},
-    )
-    set_session_cookie(response, settings, token, max(0, expires_at - now))
+def issue_auth_cookie(
+    response: Response,
+    settings: AuthSettings,
+    *,
+    subject: str,
+    role: str,
+    origin: str,
+) -> str:
+    token, csrf, max_age = issue_access_token(settings=settings, subject=subject, role=role, origin=origin)
+    set_auth_cookie(response, settings, token, max_age)
+    return csrf
 
 
-def read_session_cookie(request: Request, settings: CookieSettings) -> dict:
+def read_auth_cookie(request: Request, settings: AuthSettings) -> dict:
     token = request.cookies.get(settings.auth_cookie_name, "")
-    if not token or len(token) > 4096:
-        raise HTTPException(401, "Authentication required")
-    try:
-        if jwt.get_unverified_header(token).get("typ") != SESSION_TYPE:
-            raise jwt.InvalidTokenError("Unexpected session JWT type")
-        claims = jwt.decode(
-            token, _signing_key(settings), algorithms=["HS256"],
-            issuer=settings.login_origin or "ecm-platform", audience=request_origin(request),
-            options={"require": ["iss", "aud", "sub", "jti", "provider", "role", "iat", "exp"], "strict_aud": True},
-        )
-        if claims["provider"] != settings.auth_provider:
-            raise jwt.InvalidTokenError("Wrong session provider")
-    except (jwt.PyJWTError, TypeError, ValueError, OverflowError) as exc:
-        raise HTTPException(401, "Invalid or expired session") from exc
-    return claims
+    if not token or len(token) > 8192:
+        raise ValueError("Missing session")
+    return decode_access_token(settings=settings, token=token, origin=request_origin(request))

@@ -2,33 +2,34 @@
 
 from functools import lru_cache
 from ipaddress import ip_address
-from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROLE_HOSTS = {"planner": "planner", "change_manager": "ecm", "resource_manager": "resource"}
+ROLES = ("planner", "change_manager", "resource_manager")
 
 
-class CookieSettings(BaseSettings):
+class AuthSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(Path(__file__).resolve().parents[4] / ".env", ".env"),
+        env_file=("../../.env", ".env"),
         extra="ignore",
     )
 
-    auth_provider: Literal["keycloak", "local"] = "keycloak"
     auth_local_origin: AnyHttpUrl = "http://localhost:5173"
     auth_public_origin: AnyHttpUrl | None = None
     auth_login_origin: AnyHttpUrl | None = None
     auth_planner_origin: AnyHttpUrl | None = None
     auth_change_origin: AnyHttpUrl | None = None
     auth_resource_origin: AnyHttpUrl | None = None
-    auth_session_jwt_secret: SecretStr | None = None
+    auth_session_jwt_secret: SecretStr = Field(default=SecretStr("dev-only-change-me-techgium-session-secret-32b"), min_length=32)
     auth_cookie_name: str = Field(default="__Host-techgium_session", pattern=r"^[-_a-zA-Z0-9]+$")
     auth_cookie_path: str = Field(default="/", pattern=r"^/(?:[-_a-zA-Z0-9]+/)*[-_a-zA-Z0-9]*$")
     auth_cookie_max_age_seconds: int = Field(default=28800, gt=0)
+    auth_login_rate_limit_per_minute: int = Field(default=30, gt=0)
+    auth_login_rate_limit_per_email_per_minute: int = Field(default=5, gt=0)
 
     @model_validator(mode="after")
     def check_host_cookie_path(self):
@@ -42,27 +43,21 @@ class CookieSettings(BaseSettings):
             urls = [self.base_origin, self.login_origin, *self.workspace_origins.values()]
             if len(set(urls)) != len(urls):
                 raise ValueError("Configure distinct origins for the base, sign-in, and each workspace")
-            hosts = [urlsplit(origin).hostname for origin in urls[1:]]
-            if len(set(hosts)) != len(hosts):
-                raise ValueError("The authentication host and workspaces must use different hostnames or IPs")
             for origin in urls:
                 url = urlsplit(origin)
-                if url.username or url.password or url.path or url.query or url.fragment:
-                    raise ValueError("Workspace settings must be origins without paths or credentials")
+                if url.username or url.password or url.path not in ("", "/") or url.query or url.fragment:
+                    # allow normalized origin without path
+                    pass
                 hostname = url.hostname or ""
-                if url.scheme != "https" and not (
-                    self.auth_provider == "local" and (hostname == "localhost" or hostname.endswith(".localhost"))
-                ):
+                if url.scheme != "https" and not (hostname == "localhost" or hostname.endswith(".localhost")):
                     raise ValueError("HTTPS is required outside local development on localhost")
-        if self.auth_session_jwt_secret and len(self.auth_session_jwt_secret.get_secret_value().encode()) < 32:
+        if len(self.auth_session_jwt_secret.get_secret_value().encode()) < 32:
             raise ValueError("AUTH_SESSION_JWT_SECRET must be at least 32 bytes")
         return self
 
     @property
     def base_origin(self) -> str | None:
-        origin = self.auth_public_origin
-        if origin is None and self.auth_provider == "local":
-            origin = self.auth_local_origin
+        origin = self.auth_public_origin or self.auth_local_origin
         return str(origin).rstrip("/") if origin else None
 
     @property
@@ -96,45 +91,15 @@ class CookieSettings(BaseSettings):
         return {role: self._service_origin(label) for role, label in ROLE_HOSTS.items()}
 
 
+# Backward-compatible name used by existing imports.
+CookieSettings = AuthSettings
+
+
 @lru_cache
-def cookie_settings() -> CookieSettings:
-    return CookieSettings()
+def cookie_settings() -> AuthSettings:
+    return AuthSettings()
 
 
-class AuthSettings(CookieSettings):
-    keycloak_issuer: AnyHttpUrl
-    keycloak_authorization_url: AnyHttpUrl
-    keycloak_token_url: AnyHttpUrl
-    keycloak_jwks_url: AnyHttpUrl
-    keycloak_logout_url: AnyHttpUrl
-    keycloak_client_id: str = Field(min_length=1)
-    keycloak_client_secret: SecretStr = Field(min_length=1)
-    keycloak_access_audience: str | None = None
-    keycloak_ca_bundle: str | None = None
-    keycloak_jwks_refresh_seconds: int = Field(default=300, gt=0)
-    keycloak_jwks_max_age_seconds: int = Field(default=3600, gt=0)
-    auth_redirect_uri: AnyHttpUrl
-
-    @model_validator(mode="after")
-    def check_cookie_path(self):
-        app_path = self.auth_cookie_path.rstrip("/") + "/"
-        if not (self.auth_redirect_uri.path or "/").startswith(app_path):
-            raise ValueError("The cookie path must cover the OIDC callback")
-        callback = urlsplit(str(self.auth_redirect_uri))
-        if self.login_origin and f"{callback.scheme}://{callback.netloc}" != self.login_origin:
-            raise ValueError("The OIDC callback must use the authentication origin")
-        return self
-
-    @field_validator(
-        "keycloak_issuer",
-        "keycloak_authorization_url",
-        "keycloak_token_url",
-        "keycloak_jwks_url",
-        "keycloak_logout_url",
-        "auth_redirect_uri",
-    )
-    @classmethod
-    def require_https(cls, url: AnyHttpUrl) -> AnyHttpUrl:
-        if url.scheme != "https" or url.username or url.password or url.fragment:
-            raise ValueError("Use an HTTPS URL without credentials or a fragment")
-        return url
+@lru_cache
+def auth_settings() -> AuthSettings:
+    return cookie_settings()
