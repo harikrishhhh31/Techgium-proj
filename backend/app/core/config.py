@@ -2,7 +2,7 @@ from pydantic_settings import BaseSettings
 from typing import Optional
 
 class Settings(BaseSettings):
-    APP_NAME: str = "TECHgium ECM Platform"
+    APP_NAME: str = "TECM Platform"
     DATABASE_URL: str = "sqlite:///./techgium.db"
     OPENAI_API_KEY: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o-mini"

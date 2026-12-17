@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit, urlencode
 from time import time
@@ -92,12 +93,17 @@ def corrupt_signature(token):
 
 
 @pytest.fixture
-def mock_keycloak(monkeypatch):
+def mock_keycloak(monkeypatch, request):
     from app.modules.auth import oidc
     from app.modules.auth.config import AuthSettings, cookie_settings
 
     monkeypatch.setenv("AUTH_PROVIDER", "keycloak")
+    monkeypatch.setenv("AUTH_SESSION_JWT_SECRET", "test-only-session-signing-secret-for-the-mocked-provider")
+    multi_host = getattr(request, "param", False)
+    if multi_host:
+        monkeypatch.setenv("AUTH_PUBLIC_ORIGIN", "https://app.test")
     cookie_settings.cache_clear()
+    origin = "https://auth.app.test" if multi_host else "https://app.test"
     settings = AuthSettings(
         keycloak_issuer="https://keycloak.test/realms/demo",
         keycloak_authorization_url="https://keycloak.test/authorization",
@@ -107,7 +113,7 @@ def mock_keycloak(monkeypatch):
         keycloak_client_id="techgium",
         keycloak_client_secret="test-secret",
         keycloak_access_audience="techgium",
-        auth_redirect_uri="https://app.test/api/auth/v1/callback",
+        auth_redirect_uri=origin + "/api/auth/v1/callback",
         keycloak_jwks_refresh_seconds=10,
         keycloak_jwks_max_age_seconds=60,
     )
@@ -115,7 +121,7 @@ def mock_keycloak(monkeypatch):
     keycloak = oidc.Keycloak(settings)
     keycloak.http.close()
     keycloak.http = httpx.Client(transport=httpx.MockTransport(provider))
-    yield SimpleNamespace(oidc=keycloak, provider=provider, cookie=settings.auth_cookie_name)
+    yield SimpleNamespace(oidc=keycloak, provider=provider, cookie=settings.auth_cookie_name, origin=origin)
     keycloak.http.close()
     cookie_settings.cache_clear()
 
@@ -125,7 +131,7 @@ def auth(tmp_path, monkeypatch, mock_keycloak):
     from app.db.session import get_db
     from app.modules.auth import oidc
     from app.modules.auth.api import require_role, router
-    from app.modules.auth.models import AuthSession, LoginAttempt
+    from app.modules.auth.models import AuthSession, LoginAttempt, WorkspaceHandoff
 
     clock = SimpleNamespace(now=0)
     monkeypatch.setattr(oidc, "monotonic", lambda: clock.now)
@@ -133,6 +139,7 @@ def auth(tmp_path, monkeypatch, mock_keycloak):
     engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
     AuthSession.__table__.create(engine)
     LoginAttempt.__table__.create(engine)
+    WorkspaceHandoff.__table__.create(engine)
     db_factory = sessionmaker(bind=engine)
 
     def get_test_db():
@@ -147,7 +154,7 @@ def auth(tmp_path, monkeypatch, mock_keycloak):
     def planner():
         return {"allowed": True}
 
-    with TestClient(app, base_url="https://app.test", follow_redirects=False) as client:
+    with TestClient(app, base_url=mock_keycloak.origin, follow_redirects=False) as client:
         yield SimpleNamespace(
             client=client, provider=mock_keycloak.provider, clock=clock, db=db_factory,
             session=AuthSession, cookie=mock_keycloak.cookie,
@@ -302,3 +309,30 @@ def test_explicit_refresh_and_logout(auth, logout_unavailable):
     assert auth.cookie not in auth.client.cookies
     auth.client.cookies.set(auth.cookie, cookie)
     assert auth.client.get("/planner").status_code == 401
+
+
+@pytest.mark.parametrize("mock_keycloak", [True], indirect=True)
+def test_keycloak_callback_hands_off_to_verified_role_workspace(auth):
+    client = auth.client
+    login_path = "/api/auth/v1/login"
+    redirect = client.get("https://ecm.app.test" + login_path)
+    assert redirect.status_code == 303
+    assert redirect.headers["location"] == "https://auth.app.test" + login_path
+    completed = complete_login(auth, start_login(auth))
+    assert completed.status_code == 200
+    assert "refresh-original" not in completed.text
+    action = re.search(r'action="([^"]+)"', completed.text).group(1)
+    code = re.search(r'name="code" value="([^"]+)"', completed.text).group(1)
+    assert action == "https://planner.app.test" + login_path + "/handoff"
+    headers = {"Origin": "https://auth.app.test"}
+    response = client.post(action, data={"code": code}, headers=headers)
+    assert response.status_code == 303
+    assert client.get("https://planner.app.test/api/auth/v1/session").json()["workspace_role"] == "planner"
+    assert client.post(action, data={"code": code}, headers=headers).status_code == 401
+    assert client.get("/api/auth/v1/session").status_code == 401
+
+    # The workspace stops granting access if the verified Keycloak role changes.
+    auth.provider.role = "resource_manager"
+    with auth.db.begin() as db:
+        db.scalar(select(auth.session)).access_token = auth.provider.token(access=True)
+    assert client.get("https://planner.app.test/api/auth/v1/session").status_code == 403

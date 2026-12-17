@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { api, ApiError } from './api/client'
+import type { WorkspaceRole } from './api/client'
 import Dashboard from './pages/Dashboard'
 import ChangeControl from './pages/ChangeControl'
 import MaterialPlanning from './pages/MaterialPlanning'
 import ResourcePlanning from './pages/ResourcePlanning'
 import ECRDetail from './pages/ECRDetail'
 import DecisionLog from './pages/DecisionLog'
+import WorkspaceDashboard, { workspaces } from './pages/WorkspaceDashboard'
 
 const nav = [
-  { to: '/', label: 'Executive Dashboard' },
+  { to: '/dashboard', label: 'Executive Dashboard' },
   { to: '/change-control', label: 'Change Control' },
   { to: '/material-planning', label: 'Material Planning' },
   { to: '/resource-planning', label: 'Resource Planning' },
@@ -18,18 +20,20 @@ const nav = [
 
 export default function App() {
   const [sessionState, setSessionState] = useState<'checking' | 'allowed' | 'denied' | 'unavailable'>('checking')
+  const [workspace, setWorkspace] = useState<WorkspaceRole | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
     api.session(controller.signal).then(
       session => {
         if (!controller.signal.aborted) {
+          setWorkspace(session.workspace_role ?? null)
           setSessionState(session.roles.length ? 'allowed' : 'denied')
         }
       },
       error => {
         if (controller.signal.aborted || (error instanceof ApiError && error.status === 401)) return
-        setSessionState('unavailable')
+        setSessionState(error instanceof ApiError && error.status === 403 ? 'denied' : 'unavailable')
       },
     )
     return () => controller.abort()
@@ -39,7 +43,7 @@ export default function App() {
     return (
       <main className="min-h-screen bg-slate-100 p-6 text-sm text-slate-900">
         {sessionState === 'checking' && <p role="status">Checking your session…</p>}
-        {sessionState === 'denied' && <p role="alert">Your account has no application role.</p>}
+        {sessionState === 'denied' && <p role="alert">Your account cannot access this workspace.</p>}
         {sessionState === 'unavailable' && <p role="alert">Sign-in is unavailable. Try reloading the page.</p>}
       </main>
     )
@@ -54,7 +58,7 @@ export default function App() {
           <div className="text-xs text-blue-200 mt-2">AI-driven material & sourcing decisions</div>
         </div>
         <nav className="p-3 space-y-1 flex-1">
-          {nav.map(n => (
+          {(workspace ? [{ to: '/', label: workspaces[workspace].title }, ...nav] : nav).map(n => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}
               className={({isActive}) => `block px-3 py-2 rounded-md text-sm ${isActive ? 'bg-white/15 text-white' : 'text-blue-100 hover:bg-white/10'}`}>
               {n.label}
@@ -84,7 +88,8 @@ export default function App() {
         </header>
         <div className="p-6">
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={workspace ? <WorkspaceDashboard role={workspace} /> : <Dashboard />} />
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/change-control" element={<ChangeControl />} />
             <Route path="/material-planning" element={<MaterialPlanning />} />
             <Route path="/resource-planning" element={<ResourcePlanning />} />

@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import date
 from app.db.session import get_db
+from app.modules.auth.api import require_role
 from app.models.models import (
     Part, BOMItem, Inventory, PurchaseOrder, Supplier, DemandHistory,
     EngineeringChangeRequest, DecisionRecord, OutcomeRecord, DepartmentConstraint
@@ -15,19 +16,19 @@ from app.services.conflicts import detect_conflicts
 from app.services.ai_integration import extract_change_request, generate_decision_brief
 
 router = APIRouter()
-public_router = APIRouter()
+public_router = APIRouter(tags=['system'])
 
-@public_router.get('/health')
+@public_router.get('/health', summary="Check whether the API is running")
 def health():
     return {'status': 'ok'}
 
 # Master data
-@router.get('/parts')
+@router.get('/parts', summary="List parts in the part master", tags=['resource-planning'])
 def list_parts(db: Session = Depends(get_db)):
     parts = db.query(Part).all()
     return [{'id':p.id,'part_number':p.part_number,'name':p.name,'category':p.category,'unit_cost':p.unit_cost,'supplier_id':p.supplier_id,'lead_time_days_default':p.lead_time_days_default} for p in parts]
 
-@router.get('/bom')
+@router.get('/bom', summary="List legacy bill of materials items", tags=['resource-planning'])
 def list_bom(db: Session = Depends(get_db)):
     rows = db.query(BOMItem).all()
     out = []
@@ -44,7 +45,7 @@ def list_bom(db: Session = Depends(get_db)):
         })
     return out
 
-@router.get('/inventory')
+@router.get('/inventory', summary="List legacy inventory balances by part", tags=['resource-planning'])
 def list_inventory(db: Session = Depends(get_db)):
     rows = db.query(Inventory).all()
     return [{
@@ -55,7 +56,7 @@ def list_inventory(db: Session = Depends(get_db)):
         'in_transit': i.in_transit, 'available': i.on_hand - i.reserved, 'location': i.location
     } for i in rows]
 
-@router.get('/purchase-orders')
+@router.get('/purchase-orders', summary="List legacy purchase orders", tags=['resource-planning'])
 def list_pos(db: Session = Depends(get_db)):
     rows = db.query(PurchaseOrder).order_by(PurchaseOrder.expected_date.desc()).all()
     return [{
@@ -69,14 +70,14 @@ def list_pos(db: Session = Depends(get_db)):
         'status': po.status, 'unit_cost': po.unit_cost
     } for po in rows]
 
-@router.get('/suppliers')
+@router.get('/suppliers', summary="List suppliers in the master data", tags=['resource-planning'])
 def list_suppliers(db: Session = Depends(get_db)):
     rows = db.query(Supplier).all()
     return [{
         'id': s.id, 'name': s.name, 'code': s.code, 'reliability_score': s.reliability_score, 'region': s.region
     } for s in rows]
 
-@router.get('/demand-history')
+@router.get('/demand-history', summary="List historical demand by part", tags=['resource-planning'])
 def demand_history(part_id: Optional[int] = None, limit: int = 200, db: Session = Depends(get_db)):
     q = db.query(DemandHistory)
     if part_id:
@@ -88,7 +89,7 @@ def demand_history(part_id: Optional[int] = None, limit: int = 200, db: Session 
         'week_start': r.week_start.isoformat(), 'demand_qty': r.demand_qty, 'source': r.source
     } for r in rows]
 
-@router.get('/constraints')
+@router.get('/constraints', summary="List legacy department constraints", tags=['resource-planning'])
 def list_constraints(db: Session = Depends(get_db)):
     rows = db.query(DepartmentConstraint).all()
     return [{
@@ -109,19 +110,24 @@ def _ecr_to_dict(ecr: EngineeringChangeRequest):
         'extracted_data': ecr.extracted_data
     }
 
-@router.get('/ecrs')
+@router.get('/ecrs', summary="List legacy engineering change requests", tags=['change-management'])
 def list_ecrs(db: Session = Depends(get_db)):
     rows = db.query(EngineeringChangeRequest).order_by(EngineeringChangeRequest.created_at.desc()).all()
     return [_ecr_to_dict(r) for r in rows]
 
-@router.get('/ecrs/{ecr_id}')
+@router.get('/ecrs/{ecr_id}', summary="Read a legacy engineering change request", tags=['change-management'])
 def get_ecr(ecr_id: int, db: Session = Depends(get_db)):
     ecr = db.get(EngineeringChangeRequest, ecr_id)
     if not ecr:
         raise HTTPException(status_code=404, detail='ECR not found')
     return _ecr_to_dict(ecr)
 
-@router.post('/ecrs')
+@router.post(
+    '/ecrs',
+    summary="Create a legacy ECR draft",
+    tags=['change-management'],
+    dependencies=[Depends(require_role('change_manager'))],
+)
 def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
     old_part = db.query(Part).filter(Part.part_number == payload.old_part_number).first() if payload.old_part_number else None
     new_part = db.query(Part).filter(Part.part_number == payload.new_part_number).first() if payload.new_part_number else None
@@ -152,11 +158,15 @@ def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
     db.refresh(ecr)
     return _ecr_to_dict(ecr)
 
-@router.post('/ecrs/extract')
+@router.post(
+    '/ecrs/extract',
+    summary="Extract ECR fields from proposed change text",
+    tags=['change-management'],
+)
 async def extract_ecr(payload: ECRExtractRequest, db: Session = Depends(get_db)):
     return await extract_change_request(payload.text, db)
 
-@router.post('/ecrs/{ecr_id}/analyze')
+@router.post('/ecrs/{ecr_id}/analyze', summary="Run the legacy ECR analysis", tags=['analysis'])
 async def analyze_ecr(ecr_id: int, demand_multiplier: float = 1.0, lead_time_delta_days: int = 0, effective_date: Optional[date] = None, db: Session = Depends(get_db)):
     ecr = db.get(EngineeringChangeRequest, ecr_id)
     if not ecr:
@@ -189,28 +199,28 @@ async def analyze_ecr(ecr_id: int, demand_multiplier: float = 1.0, lead_time_del
         'brief': brief
     }
 
-@router.get('/ecrs/{ecr_id}/impact')
+@router.get('/ecrs/{ecr_id}/impact', summary="Calculate impact for a legacy ECR", tags=['analysis'])
 def get_impact(ecr_id: int, effective_date: Optional[date] = None, db: Session = Depends(get_db)):
     try:
         return calculate_impact(db, ecr_id, override_effective_date=effective_date)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@router.get('/ecrs/{ecr_id}/forecast')
+@router.get('/ecrs/{ecr_id}/forecast', summary="Forecast shortages for a legacy ECR", tags=['analysis'])
 def get_forecast(ecr_id: int, horizon_weeks: int = 26, demand_multiplier: float = 1.0, lead_time_delta_days: int = 0, effective_date: Optional[date] = None, db: Session = Depends(get_db)):
     try:
         return predict_shortage(db, ecr_id, horizon_weeks=horizon_weeks, demand_multiplier=demand_multiplier, lead_time_delta_days=lead_time_delta_days, effective_date_override=effective_date)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@router.get('/ecrs/{ecr_id}/scenarios')
+@router.get('/ecrs/{ecr_id}/scenarios', summary="Compare scenarios for a legacy ECR", tags=['analysis'])
 def get_scenarios(ecr_id: int, demand_multiplier: float = 1.0, lead_time_delta_days: int = 0, effective_date: Optional[date] = None, db: Session = Depends(get_db)):
     try:
         return generate_scenarios(db, ecr_id, demand_multiplier=demand_multiplier, lead_time_delta_days=lead_time_delta_days, effective_date_override=effective_date)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@router.get('/ecrs/{ecr_id}/conflicts')
+@router.get('/ecrs/{ecr_id}/conflicts', summary="Detect conflicts for a legacy ECR", tags=['analysis'])
 def get_conflicts(ecr_id: int, effective_date: Optional[date] = None, db: Session = Depends(get_db)):
     try:
         return detect_conflicts(db, ecr_id, effective_date_override=effective_date)
@@ -218,7 +228,12 @@ def get_conflicts(ecr_id: int, effective_date: Optional[date] = None, db: Sessio
         raise HTTPException(status_code=400, detail=str(e))
 
 # Decisions
-@router.post('/decisions')
+@router.post(
+    '/decisions',
+    summary="Record a legacy planning decision",
+    tags=['planner'],
+    dependencies=[Depends(require_role('planner'))],
+)
 def create_decision(payload: DecisionCreate, db: Session = Depends(get_db)):
     ecr = db.get(EngineeringChangeRequest, payload.ecr_id)
     if not ecr:
@@ -260,7 +275,7 @@ def create_decision(payload: DecisionCreate, db: Session = Depends(get_db)):
         'decided_by': dr.decided_by, 'decided_at': dr.decided_at.isoformat()
     }
 
-@router.get('/decisions')
+@router.get('/decisions', summary="List legacy planning decisions", tags=['planner'])
 def list_decisions(db: Session = Depends(get_db)):
     rows = db.query(DecisionRecord).order_by(DecisionRecord.decided_at.desc()).all()
     return [{
@@ -270,7 +285,7 @@ def list_decisions(db: Session = Depends(get_db)):
         'decided_at': r.decided_at.isoformat(), 'brief_text': r.brief_text
     } for r in rows]
 
-@router.post('/outcomes')
+@router.post('/outcomes', summary="Record an observed outcome for a legacy decision", tags=['planner'])
 def create_outcome(payload: OutcomeCreate, db: Session = Depends(get_db)):
     dr = db.get(DecisionRecord, payload.decision_id)
     if not dr:
@@ -302,7 +317,7 @@ def create_outcome(payload: OutcomeCreate, db: Session = Depends(get_db)):
     db.refresh(rec)
     return {'id': rec.id, 'decision_id': rec.decision_id, 'prediction_error': rec.prediction_error}
 
-@router.get('/outcomes')
+@router.get('/outcomes', summary="List observed outcomes for legacy decisions", tags=['planner'])
 def list_outcomes(db: Session = Depends(get_db)):
     rows = db.query(OutcomeRecord).order_by(OutcomeRecord.recorded_at.desc()).all()
     return [{
@@ -312,7 +327,11 @@ def list_outcomes(db: Session = Depends(get_db)):
     } for r in rows]
 
 # Dashboard summary
-@router.get('/dashboard/summary')
+@router.get(
+    '/dashboard/summary',
+    summary="Summarize ECR, inventory, and decision metrics",
+    tags=['dashboard'],
+)
 def dashboard_summary(db: Session = Depends(get_db)):
     ecrs = db.query(EngineeringChangeRequest).all()
     decisions = db.query(DecisionRecord).all()
@@ -353,7 +372,7 @@ def dashboard_summary(db: Session = Depends(get_db)):
         'generated_at': __import__('datetime').datetime.utcnow().isoformat()
     }
 
-@router.post('/what-if')
+@router.post('/what-if', summary="Run a what-if analysis with adjusted inputs", tags=['analysis'])
 async def what_if(payload: WhatIfRequest, db: Session = Depends(get_db)):
     ecr = db.get(EngineeringChangeRequest, payload.ecr_id)
     if not ecr:
@@ -362,14 +381,18 @@ async def what_if(payload: WhatIfRequest, db: Session = Depends(get_db)):
     # run analysis with overrides
     return await analyze_ecr(payload.ecr_id, demand_multiplier=payload.demand_multiplier, lead_time_delta_days=payload.lead_time_delta_days, effective_date=effective_date, db=db)
 
-@router.get('/parts/{part_id}/forecast')
+@router.get('/parts/{part_id}/forecast', summary="Forecast demand for a part", tags=['analysis'])
 def part_forecast(part_id: int, horizon_weeks: int = 26, demand_multiplier: float = 1.0, db: Session = Depends(get_db)):
     part = db.get(Part, part_id)
     if not part:
         raise HTTPException(status_code=404, detail='Part not found')
     return forecast_demand(db, part_id, horizon_weeks=horizon_weeks, demand_multiplier=demand_multiplier)
 
-@router.get('/suppliers/{supplier_id}/lead-time')
+@router.get(
+    '/suppliers/{supplier_id}/lead-time',
+    summary="Estimate a supplier's lead time",
+    tags=['resource-planning'],
+)
 def supplier_lead_time(supplier_id: int, part_id: Optional[int] = None, db: Session = Depends(get_db)):
     sup = db.get(Supplier, supplier_id)
     if not sup:

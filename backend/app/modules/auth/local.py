@@ -5,13 +5,12 @@ import secrets
 from functools import lru_cache
 from hashlib import scrypt
 from html import escape
-from ipaddress import ip_address
 from time import time
 from typing import Annotated
 from urllib.parse import parse_qs
 
 from fastapi import Depends, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 from .config import CookieSettings
 from .models import LocalLoginChallenge, LocalLoginThrottle, LocalSession, LocalUser
 from .session_cookie import NO_STORE, session_digest, set_session_cookie
+from .workspace import require_allowed_origin, start_session
 
 CHALLENGE_LIFETIME = 300
 LOGIN_HEADERS = {
@@ -30,16 +30,6 @@ LOGIN_HEADERS = {
     ),
     "X-Content-Type-Options": "nosniff",
 }
-
-
-def require_local_origin(request: Request, settings: CookieSettings) -> None:
-    try:
-        is_loopback = request.client is not None and ip_address(request.client.host).is_loopback
-    except ValueError:
-        is_loopback = False
-    origin = str(settings.auth_local_origin).rstrip("/")
-    if not is_loopback or f"{request.url.scheme}://{request.url.netloc}" != origin:
-        raise HTTPException(403, "Local sign-in is available only at its configured localhost origin")
 
 
 def _password_digest(password: str, salt: bytes) -> bytes:
@@ -139,7 +129,7 @@ def _sign_in_page(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · TECHgium</title>
+<title>Sign in · ECM Platform</title>
 <style>
   * {{ box-sizing: border-box; }}
   body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
@@ -158,7 +148,7 @@ def _sign_in_page(
 </head>
 <body>
 <main>
-  <h1>Sign in to TECHgium</h1>
+  <h1>Sign in to ECM Platform</h1>
   {error}
   <form method="post">
     <input type="hidden" name="csrf" value="{escape(csrf)}">
@@ -177,20 +167,15 @@ def _sign_in_page(
     return response
 
 
-def local_sign_in_page(request: Request, db: Session, settings: CookieSettings) -> Response:
-    require_local_origin(request, settings)
-    sid = request.cookies.get(settings.auth_cookie_name)
-    session = db.get(LocalSession, session_digest(sid)) if sid else None
-    if session and session.expires_at > time() and db.get(LocalUser, session.email):
-        return RedirectResponse("/", status_code=303, headers=NO_STORE)
+def local_sign_in_page(db: Session, settings: CookieSettings) -> Response:
     return _sign_in_page(db, settings)
 
 
 def local_sign_in(
     request: Request, db: Session, settings: CookieSettings, fields: dict[str, str]
 ) -> Response:
-    require_local_origin(request, settings)
-    if request.headers.get("origin") != str(settings.auth_local_origin).rstrip("/"):
+    origin = require_allowed_origin(request, settings)
+    if origin != settings.login_origin or request.headers.get("origin") != origin:
         raise HTTPException(403, "Invalid sign-in origin")
 
     now = int(time())
@@ -215,13 +200,12 @@ def local_sign_in(
     if not valid or user is None:
         return _sign_in_page(db, settings, "Invalid email or password.", 401)
 
-    session_id = secrets.token_urlsafe(32)
-    max_age = settings.auth_cookie_max_age_seconds
-    db.add(LocalSession(
-        id=session_digest(session_id), email=user.email, csrf=secrets.token_urlsafe(32),
-        expires_at=now + max_age,
-    ))
-    db.commit()
-    response = RedirectResponse("/", status_code=303, headers=NO_STORE)
-    set_session_cookie(response, settings, session_id, max_age)
-    return response
+    if user.role not in settings.workspace_origins:
+        return _sign_in_page(db, settings, "Your account has no application role.", 403)
+
+    session = LocalSession(
+        id=secrets.token_hex(32), email=user.email, csrf=secrets.token_urlsafe(32),
+        expires_at=now + settings.auth_cookie_max_age_seconds,
+    )
+    db.add(session)
+    return start_session(request, db, settings, session, user.email, user.role)

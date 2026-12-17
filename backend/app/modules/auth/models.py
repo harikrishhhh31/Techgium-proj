@@ -1,4 +1,4 @@
-"""Auth-owned records. Browser credentials are stored as SHA-256 digests."""
+"""Auth-owned records with hashed login challenges and handoff codes."""
 
 from sqlalchemy import BigInteger, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -52,6 +52,18 @@ class LocalLoginChallenge(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     csrf_digest: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
+class WorkspaceHandoff(Base):
+    __tablename__ = "auth_workspace_handoffs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(16))
+    role: Mapped[str] = mapped_column(String(32))
+    source_origin: Mapped[str] = mapped_column(String(255))
+    destination_origin: Mapped[str] = mapped_column(String(255))
     expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
 
 

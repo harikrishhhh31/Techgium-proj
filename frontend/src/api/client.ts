@@ -19,8 +19,12 @@ export class ApiError extends Error {
   }
 }
 
+export type WorkspaceRole = 'change_manager' | 'planner' | 'resource_manager';
+
 function getSession(signal?: AbortSignal) {
-  return request<{ roles: string[]; csrf_token: string }>(`${AUTH_API}/session`, { signal });
+  return request<{ roles: string[]; csrf_token: string; workspace_role?: WorkspaceRole }>(
+    `${AUTH_API}/session`, { signal },
+  );
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -54,6 +58,6 @@ export const api = {
     await request<void>(`${AUTH_API}/logout`, { method: 'POST' });
     redirectToLogin();
   },
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
   post: <T>(path: string, body?: any) => request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) }),
 };

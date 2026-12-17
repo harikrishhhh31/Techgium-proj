@@ -40,18 +40,73 @@ def raw_client(monkeypatch, mock_keycloak):
         yield client
 
 
-@pytest.fixture
-def client(raw_client, mock_keycloak, sample_data):
+def authenticated_client(raw_client, mock_keycloak, role):
+    mock_keycloak.provider.role = role
     login(SimpleNamespace(client=raw_client, provider=mock_keycloak.provider, cookie=mock_keycloak.cookie))
     session = raw_client.get('/api/auth/v1/session').json()
     raw_client.headers['X-CSRF-Token'] = session['csrf_token']
     return raw_client
 
 
+@pytest.fixture
+def client(raw_client, mock_keycloak, sample_data):
+    return authenticated_client(raw_client, mock_keycloak, "planner")
+
+
+@pytest.fixture
+def change_client(raw_client, mock_keycloak, sample_data):
+    return authenticated_client(raw_client, mock_keycloak, "change_manager")
+
+
 def test_health(raw_client):
     r = raw_client.get('/api/health')
     assert r.status_code == 200
     assert r.json()['status'] == 'ok'
+
+
+def test_openapi_groups_and_summarizes_every_operation():
+    legacy_groups = {
+        "system": ("/", "/api/health"),
+        "dashboard": ("/api/dashboard/summary",),
+        "change-management": ("/api/ecrs", "/api/ecrs/{ecr_id}", "/api/ecrs/extract"),
+        "resource-planning": (
+            "/api/parts", "/api/bom", "/api/inventory", "/api/purchase-orders",
+            "/api/suppliers", "/api/demand-history", "/api/constraints", "/api/suppliers/{supplier_id}/lead-time",
+        ),
+        "analysis": (
+            "/api/ecrs/{ecr_id}/analyze", "/api/ecrs/{ecr_id}/impact", "/api/ecrs/{ecr_id}/forecast",
+            "/api/ecrs/{ecr_id}/scenarios", "/api/ecrs/{ecr_id}/conflicts", "/api/what-if",
+            "/api/parts/{part_id}/forecast",
+        ),
+        "planner": ("/api/decisions", "/api/outcomes"),
+    }
+    module_prefixes = {
+        "/api/auth/v1/": "auth",
+        "/api/change-control/": "change-management",
+        "/api/resource-planning/": "resource-planning",
+        "/api/analysis/": "analysis",
+        "/api/planner/": "planner",
+    }
+
+    schema = app.openapi()
+    assert [tag["name"] for tag in schema["tags"]] == [
+        "system", "auth", "dashboard", "change-management", "resource-planning", "analysis", "planner",
+    ]
+    paths = schema["paths"]
+    expected_tags = {path: group for group, members in legacy_groups.items() for path in members}
+    for path in paths:
+        for prefix, group in module_prefixes.items():
+            if path.startswith(prefix):
+                expected_tags[path] = group
+    assert paths.keys() == expected_tags.keys()
+    for path, operations in paths.items():
+        for operation in operations.values():
+            assert operation["tags"] == [expected_tags[path]], path
+            assert operation["summary"].strip(), path
+
+    upload = paths["/api/resource-planning/uploads/{kind}"]["post"]
+    assert upload["tags"] == ["resource-planning"]
+    assert upload["summary"] == "Validate and import a Resource Planning CSV"
 
 
 def test_business_routes_require_session(raw_client):
@@ -122,9 +177,9 @@ def test_what_if_changes_result(client):
     assert stressed['forecast']['lead_time_delta_days'] == 14
 
 
-def test_extract_and_create_ecr(client):
+def test_extract_and_create_ecr(change_client):
     text = 'Replace CMP-2001 Motor Housing V1 with CMP-2001B Motor Housing V2 on 2027-01-15 because of quality issues.'
-    r = client.post('/api/ecrs/extract', json={'text': text})
+    r = change_client.post('/api/ecrs/extract', json={'text': text})
     assert r.status_code == 200
     data = r.json()
     assert data['old_part_number'] == 'CMP-2001'
@@ -132,7 +187,7 @@ def test_extract_and_create_ecr(client):
     assert data['validation']['valid'] is True
 
     # create ECR
-    r2 = client.post('/api/ecrs', json={
+    r2 = change_client.post('/api/ecrs', json={
         'title': data['title'],
         'description': text,
         'old_part_number': data['old_part_number'],
@@ -146,7 +201,7 @@ def test_extract_and_create_ecr(client):
     assert created['status'] == 'draft'
 
     # analyze it
-    r3 = client.post(f"/api/ecrs/{created['id']}/analyze")
+    r3 = change_client.post(f"/api/ecrs/{created['id']}/analyze")
     assert r3.status_code == 200
 
 
@@ -189,9 +244,9 @@ def test_invalid_ecr_extract(client):
     assert data['validation']['valid'] is False
 
 
-def test_conflict_detection_missing_fields(client):
+def test_conflict_detection_missing_fields(change_client):
     # create bad ECR (missing new part/effective date)
-    r = client.post('/api/ecrs', json={
+    r = change_client.post('/api/ecrs', json={
         'title': 'Incomplete change',
         'description': 'Missing info',
         'old_part_number': 'CMP-2001',
@@ -202,7 +257,105 @@ def test_conflict_detection_missing_fields(client):
     })
     assert r.status_code == 200
     ecr_id = r.json()['id']
-    c = client.get(f'/api/ecrs/{ecr_id}/conflicts').json()
+    c = change_client.get(f'/api/ecrs/{ecr_id}/conflicts').json()
     assert c['summary']['total'] >= 1
     types = [x['type'] for x in c['conflicts']]
     assert 'missing_information' in types
+
+
+def test_modular_ecr_workflow(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db.session import Base, get_db
+    from app.models.models import Part
+    from app.modules.audit.api import query_audit_log
+    from app.modules.auth.api import get_current_user
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'workflow.db'}")
+    factory = sessionmaker(bind=engine)
+    Base.metadata.create_all(engine)
+    with factory.begin() as db:
+        db.add_all([
+            Part(id=1, part_number="OLD", name="Old"), Part(id=2, part_number="NEW", name="New"),
+            Part(id=3, part_number="ASM", name="Assembly"),
+        ])
+
+    def get_test_db():
+        with factory() as db:
+            yield db
+
+    actor = {"sub": "requester", "roles": ["change_manager"]}
+    monkeypatch.setitem(app.dependency_overrides, get_db, get_test_db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: actor)
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    as_of = date.today()
+    effective = as_of + timedelta(days=28)
+
+    with TestClient(app) as workflow:
+        created = workflow.post("/api/change-control/ecrs", json={
+            "title": "Replace component", "reason": "Correct defect", "change_type": "replacement",
+            "old_part_id": 1, "new_part_id": 2, "proposed_effective_date": str(effective),
+            "requester": "Engineering", "priority": "high",
+        })
+        assert created.status_code == 201, created.text
+        ecr_id = created.json()["id"]
+        change = f"/api/change-control/ecrs/{ecr_id}"
+        assert workflow.post(f"{change}/submit").json()["revision"] == 1
+        assert workflow.get("/api/analysis/pending-submissions").json()[0]["ecr_id"] == ecr_id
+
+        actor.update(sub="resource", roles=["resource_manager"])
+        files = {
+            "bom": "parent_part,component_part,quantity\nASM,OLD,1\n",
+            "inventory": "part_number,location,on_hand,reserved,safety_stock\nOLD,A,10,0,0\nNEW,A,2,0,0\n",
+            "demand": f"part_number,period_start,quantity\nOLD,{as_of},4\nNEW,{effective},5\n",
+            "price": "part_number,unit_price\nOLD,10\nNEW,12\n",
+        }
+        for kind, content in files.items():
+            response = workflow.post(f"/api/resource-planning/uploads/{kind}",
+                                     files={"file": (f"{kind}.csv", content, "text/csv")})
+            assert response.status_code == 201, response.text
+        resource = f"/api/resource-planning/ecrs/{ecr_id}/revisions/1"
+        response = workflow.put(f"{resource}/report", json={
+            "stock_exposure": "Old stock on hand", "shortage_risk": "New stock is limited",
+            "lead_time_check": "Supplier lead time reviewed", "summary": "Compare use of old stock",
+        })
+        assert response.json()["status"] == "draft"
+        assert workflow.post(f"{resource}/report/submit").json()["status"] == "submitted"
+        assert workflow.post(f"{resource}/ready", json={"old_part_id": 1, "new_part_id": 2}).json()["ready_for_analysis"]
+        response = workflow.post(f"/api/analysis/ecrs/{ecr_id}/revisions/1/runs",
+                                 json={"as_of": str(as_of), "seed": 12})
+        assert response.status_code == 201, response.text
+        run = response.json()
+        assert run["new_shortage_quantity"] == 3
+        assert workflow.get("/api/analysis/pending-submissions").json() == []
+        rerun = workflow.post(f"/api/analysis/ecrs/{ecr_id}/revisions/1/runs",
+                              json={"as_of": str(as_of), "seed": 12})
+        assert rerun.json() == run
+
+        actor.update(sub="planner", roles=["planner"])
+        assert workflow.get("/api/planner/inbox").json()[0]["ecr_id"] == ecr_id
+        review = f"/api/planner/ecrs/{ecr_id}/review"
+        assert workflow.get(review).json()["resource_report"]["status"] == "submitted"
+        assert workflow.post(review).json()["status"] == "under_review"
+        response = workflow.post(f"/api/planner/ecrs/{ecr_id}/decisions", json={
+            "decision": "approve_with_conditions", "reason": "Manage the shortage",
+            "selected_scenario": "S1", "analysis_run_id": run["run_id"], "conditions": ["Confirm substitute fit"],
+        })
+        assert response.status_code == 201, response.text
+        decision = response.json()
+        assert decision["brief_verified"] is True
+
+        actor.update(sub="requester", roles=["change_manager"])
+        projection = workflow.get(f"{change}/review").json()
+        assert projection["impact_summary"]["run_id"] == run["run_id"]
+        assert projection["planner_decision"]["conditions"] == ["Confirm substitute fit"]
+        assert workflow.get(change).json()["status"] == "approved_with_conditions"
+
+    with factory() as db:
+        actions = {event["action"] for event in query_audit_log(db=db)}
+        assert {"ecr.created", "ecr.submitted", "ecr.status_changed", "resource.uploaded",
+                "planner.decision_recorded"} <= actions
+    engine.dispose()
