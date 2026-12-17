@@ -1,9 +1,9 @@
 import random
-from datetime import date, timedelta, datetime
+from datetime import date, timedelta
 from sqlalchemy.orm import Session
 from app.models.models import (
     Supplier, Part, BOMItem, Inventory, PurchaseOrder, SupplierLeadTime,
-    DemandHistory, EngineeringChangeRequest, DepartmentConstraint, DecisionRecord, OutcomeRecord
+    DemandHistory, EngineeringChangeRequest, DepartmentConstraint
 )
 
 SYNTHETIC_LABEL = 'synthetic'
@@ -11,25 +11,8 @@ SYNTHETIC_LABEL = 'synthetic'
 def week_start(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
-def seed(db: Session, force: bool = False):
-    if db.query(Part).count() > 0 and not force:
-        return {'seeded': False, 'message': 'Data already exists. Use force to reseed.'}
-    if force:
-        # delete in dependency order
-        db.query(OutcomeRecord).delete()
-        db.query(DecisionRecord).delete()
-        db.query(EngineeringChangeRequest).delete()
-        db.query(DepartmentConstraint).delete()
-        db.query(DemandHistory).delete()
-        db.query(SupplierLeadTime).delete()
-        db.query(PurchaseOrder).delete()
-        db.query(Inventory).delete()
-        db.query(BOMItem).delete()
-        db.query(Part).delete()
-        db.query(Supplier).delete()
-        db.commit()
-
-    random.seed(42)
+def create_sample_data(db: Session) -> None:
+    rng = random.Random(42)
     today = date.today()
     start_hist = today - timedelta(weeks=52)
 
@@ -124,18 +107,18 @@ def seed(db: Session, force: bool = False):
                 extra = max(0, (wk - 30) * 0.3)
             if part_key == 'CMP-2001':
                 extra = -max(0, (wk - 30) * 0.2)
-            qty = max(0, round((base * season * trend + random.uniform(-noise, noise) + extra), 2))
+            qty = max(0, round((base * season * trend + rng.uniform(-noise, noise) + extra), 2))
             db.add(DemandHistory(part_id=p[part_key].id, week_start=ws, demand_qty=qty, source=SYNTHETIC_LABEL))
 
     # Supplier lead time history (variations)
     for i in range(30):
         d = today - timedelta(days=7*i)
-        db.add(SupplierLeadTime(supplier_id=suppliers[0].id, part_id=p['CMP-2001'].id, reported_date=d, lead_time_days=int(random.gauss(21,3)), on_time=random.random()>0.2))
-        db.add(SupplierLeadTime(supplier_id=suppliers[0].id, part_id=p['CMP-2001B'].id, reported_date=d, lead_time_days=int(random.gauss(28,4)), on_time=random.random()>0.25))
-        db.add(SupplierLeadTime(supplier_id=suppliers[1].id, part_id=p['CMP-3001'].id, reported_date=d, lead_time_days=int(random.gauss(35,5)), on_time=random.random()>0.3))
-        db.add(SupplierLeadTime(supplier_id=suppliers[2].id, part_id=p['CMP-4001'].id, reported_date=d, lead_time_days=int(random.gauss(42,6)), on_time=random.random()>0.35))
-        db.add(SupplierLeadTime(supplier_id=suppliers[1].id, part_id=p['CMP-5001'].id, reported_date=d, lead_time_days=int(random.gauss(18,2)), on_time=random.random()>0.1))
-        db.add(SupplierLeadTime(supplier_id=suppliers[2].id, part_id=p['RAW-9001'].id, reported_date=d, lead_time_days=int(random.gauss(25,4)), on_time=random.random()>0.2))
+        db.add(SupplierLeadTime(supplier_id=suppliers[0].id, part_id=p['CMP-2001'].id, reported_date=d, lead_time_days=int(rng.gauss(21,3)), on_time=rng.random()>0.2))
+        db.add(SupplierLeadTime(supplier_id=suppliers[0].id, part_id=p['CMP-2001B'].id, reported_date=d, lead_time_days=int(rng.gauss(28,4)), on_time=rng.random()>0.25))
+        db.add(SupplierLeadTime(supplier_id=suppliers[1].id, part_id=p['CMP-3001'].id, reported_date=d, lead_time_days=int(rng.gauss(35,5)), on_time=rng.random()>0.3))
+        db.add(SupplierLeadTime(supplier_id=suppliers[2].id, part_id=p['CMP-4001'].id, reported_date=d, lead_time_days=int(rng.gauss(42,6)), on_time=rng.random()>0.35))
+        db.add(SupplierLeadTime(supplier_id=suppliers[1].id, part_id=p['CMP-5001'].id, reported_date=d, lead_time_days=int(rng.gauss(18,2)), on_time=rng.random()>0.1))
+        db.add(SupplierLeadTime(supplier_id=suppliers[2].id, part_id=p['RAW-9001'].id, reported_date=d, lead_time_days=int(rng.gauss(25,4)), on_time=rng.random()>0.2))
 
     # Constraints
     constraints = [
@@ -164,4 +147,3 @@ def seed(db: Session, force: bool = False):
     db.add(ecr)
 
     db.commit()
-    return {'seeded': True, 'message': 'Synthetic demo data created (labeled synthetic).', 'parts': len(parts), 'pos': len(po_rows)}

@@ -1,4 +1,4 @@
-# TECHgium — AI-Driven Engineering Change Management
+# TECHgium ï¿½ AI-Driven Engineering Change Management
 
 AI-driven Engineering Change Management platform for resilient material and sourcing decisions.
 
@@ -30,9 +30,8 @@ This repository contains a working full-stack application that connects:
 
 ## Repository layout
 
-- ackend/ - FastAPI app, models, services (impact/forecast/optimization/conflicts/AI), seed data, tests
+- ackend/ - FastAPI app, models, services (impact/forecast/optimization/conflicts/AI), tests
 - rontend/ - React UI (dashboard, change control, material planning, resource planning, ECR detail, decision log)
-- scripts/ - setup/start/stop/build/migrate/seed/test/healthcheck/reset scripts
 - docs/ - baseline and architecture notes
 - docker-compose.yml - full stack deployment
 
@@ -65,15 +64,15 @@ python -m pip install -r backend/requirements.txt
 cd frontend && npm install
 `
 
-### 2. Initialize DB (schema + seed)
+### 2. Initialize the database and configure login
 
-The backend auto-creates schema and seeds synthetic demo data on startup when the DB is empty.
-You can also run manually:
+The backend creates the database schema on startup. For manual schema setup, run:
 
 `ash
 bash scripts/migrate.sh
-bash scripts/seed_data.sh
 `
+
+Configure the [Keycloak client](backend/app/modules/auth/README.md) and import the three demo users into a development realm. Serve the app over HTTPS so browsers can use its Secure session cookie.
 
 ### 3. Start backend
 
@@ -123,22 +122,11 @@ python -m pytest backend/tests -v
 cd frontend && npm run build
 `
 
-## Shell scripts
-
-- scripts/setup.sh - install deps and create .env if missing
-- scripts/validate_environment.sh - check python/npm and required files
-- scripts/start.sh - start backend + frontend (dev)
-- scripts/stop.sh - stop dev processes / docker compose
-- scripts/build.sh - build frontend and docker images
-- scripts/migrate.sh - create/update DB schema
-- scripts/seed_data.sh - seed synthetic demo data (orce optional arg)
-- scripts/test.sh - run backend tests + frontend build
-- scripts/healthcheck.sh - check backend/frontend health
-- scripts/reset_dev.sh - remove local dev DB (with confirmation)
 
 ## Key API endpoints
 
 - GET /api/health
+- GET /api/auth/v1/login - redirect to Keycloak
 - GET/POST /api/ecrs, GET /api/ecrs/{id}
 - POST /api/ecrs/extract - AI/rule-based extraction
 - POST /api/ecrs/{id}/analyze - full analysis (impact + forecast + scenarios + conflicts + brief)
@@ -150,14 +138,13 @@ cd frontend && npm run build
 
 ## Notes / assumptions
 
-- **Synthetic data is labeled** (demand_history.source = synthetic) and seeded for reproducible demo.
+- **Synthetic data is labeled** (demand_history.source = synthetic) and loaded by backend integration tests.
 - **Deterministic engines** handle impact/optimization/conflict calculations. LLM is used only for extraction/briefing (optional) and never computes numbers.
 - **Forecasting metrics** (MAE/RMSE/MAPE and shortage backtest) are reported from holdout evaluation on available history; synthetic data limits real-world accuracy claims.
 - **SQLite** is used for local reproducibility; schema is SQLAlchemy-managed.
 
 ## Known limitations
 
-- No authentication/role-based access control (demo scope).
 - Forecasting is a lightweight ML baseline, not a production AutoML pipeline.
 - LLM extraction/brief requires external API key; fallback is deterministic.
 - Docker build requires internet access to pull base images and npm/pip packages.

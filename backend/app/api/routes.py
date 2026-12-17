@@ -15,8 +15,9 @@ from app.services.conflicts import detect_conflicts
 from app.services.ai_integration import extract_change_request, generate_decision_brief
 
 router = APIRouter()
+public_router = APIRouter()
 
-@router.get('/health')
+@public_router.get('/health')
 def health():
     return {'status': 'ok'}
 
@@ -374,8 +375,3 @@ def supplier_lead_time(supplier_id: int, part_id: Optional[int] = None, db: Sess
     if not sup:
         raise HTTPException(status_code=404, detail='Supplier not found')
     return forecast_lead_time(db, supplier_id, part_id)
-
-@router.post('/admin/seed')
-def admin_seed(force: bool = False, db: Session = Depends(get_db)):
-    # Guard: only allow force in non-empty dev scenarios explicitly
-    return seed(db, force=force)

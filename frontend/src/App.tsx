@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
+import { api, ApiError } from './api/client'
 import Dashboard from './pages/Dashboard'
 import ChangeControl from './pages/ChangeControl'
 import MaterialPlanning from './pages/MaterialPlanning'
@@ -15,6 +17,34 @@ const nav = [
 ]
 
 export default function App() {
+  const [sessionState, setSessionState] = useState<'checking' | 'allowed' | 'denied' | 'unavailable'>('checking')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.session(controller.signal).then(
+      session => {
+        if (!controller.signal.aborted) {
+          setSessionState(session.roles.length ? 'allowed' : 'denied')
+        }
+      },
+      error => {
+        if (controller.signal.aborted || (error instanceof ApiError && error.status === 401)) return
+        setSessionState('unavailable')
+      },
+    )
+    return () => controller.abort()
+  }, [])
+
+  if (sessionState !== 'allowed') {
+    return (
+      <main className="min-h-screen bg-slate-100 p-6 text-sm text-slate-900">
+        {sessionState === 'checking' && <p role="status">Checking your session…</p>}
+        {sessionState === 'denied' && <p role="alert">Your account has no application role.</p>}
+        {sessionState === 'unavailable' && <p role="alert">Sign-in is unavailable. Try reloading the page.</p>}
+      </main>
+    )
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
       <aside className="w-64 bg-brand-900 text-white flex flex-col">
@@ -32,7 +62,7 @@ export default function App() {
           ))}
         </nav>
         <div className="p-4 text-xs text-blue-200 border-t border-white/10">
-          Synthetic demo data. Deterministic engines + AI explanations.
+          Deterministic engines + AI explanations.
         </div>
       </aside>
       <main className="flex-1 min-w-0">
@@ -41,7 +71,16 @@ export default function App() {
             <h1 className="text-xl font-semibold">Resilient Material & Sourcing Decisions</h1>
             <p className="text-sm text-slate-500">Change Control - Material Planning - Resource Planning</p>
           </div>
-          <div className="text-xs text-slate-500">API: /api</div>
+          <button
+            className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-100"
+            onClick={() => {
+              setSessionState('checking')
+              api.logout().catch(() => setSessionState('unavailable'))
+            }}
+            type="button"
+          >
+            Sign out
+          </button>
         </header>
         <div className="p-6">
           <Routes>

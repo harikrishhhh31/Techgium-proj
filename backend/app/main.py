@@ -1,10 +1,10 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.db.session import engine, Base, SessionLocal
-from app.api.routes import router
+from app.db.session import engine, Base
+from app.api.routes import public_router, router
 from app.modules import REGISTERED_MODULES
-from app.seed.seed_data import seed
+from app.modules.auth.api import require_app_access, router as auth_router
 
 Base.metadata.create_all(bind=engine)
 
@@ -20,21 +20,9 @@ app.add_middleware(
     allow_headers=['*'],
 )
 
-app.include_router(router, prefix='/api')
-
-def _ensure_seed():
-    db = SessionLocal()
-    try:
-        seed(db, force=False)
-    finally:
-        db.close()
-
-# Seed on import for fresh DBs (idempotent). Also covers test clients.
-_ensure_seed()
-
-@app.on_event('startup')
-def on_startup():
-    _ensure_seed()
+app.include_router(public_router, prefix='/api')
+app.include_router(auth_router, prefix='/api')
+app.include_router(router, prefix='/api', dependencies=[Depends(require_app_access)])
 
 @app.get('/')
 def root():
