@@ -1,0 +1,51 @@
+part_number,name
+PMP-CF-032160-3KW,Centrifugal pump 32-160 3 kW
+PMP-CF-050200-7K5,Centrifugal pump 50-200 7.5 kW
+SAS-WETEND-032160,Wet-end assembly 32-160
+SAS-WETEND-050200,Wet-end assembly 50-200
+SAS-MTR-100L-3KW,Motor assembly IEC 100L 3 kW
+SAS-MTR-132M-7K5,Motor assembly IEC 132M 7.5 kW
+SAS-BASE-032160,Baseplate and coupling assembly 32-160
+SAS-BASE-050200,Baseplate and coupling assembly 50-200
+CST-VOL-032160-GG25,Volute casing 32-160 grey cast iron GG25
+CST-IMP-160-GG25,Impeller 160 mm grey cast iron GG25
+CST-BRKT-032160-GG25,Bearing bracket 32-160 grey cast iron
+SHF-PMP-25-SS410,Pump shaft 25 mm stainless steel 410
+SEAL-M25-CARB-NBR,Mechanical seal 25 mm carbon ceramic NBR
+GSK-VOL-032160-EPDM,Volute casing gasket 32-160 EPDM
+RNG-WEAR-70-BRZ,Wear ring 70 mm bronze
+SLV-SHAFT-25-SS304,Shaft sleeve 25 mm stainless steel 304
+CST-VOL-050200-GG25,Volute casing 50-200 grey cast iron GG25
+CST-IMP-200-GG25,Impeller 200 mm grey cast iron GG25
+CST-BRKT-050200-GG25,Bearing bracket 50-200 grey cast iron
+SHF-PMP-32-SS410,Pump shaft 32 mm stainless steel 410
+SEAL-M32-SIC-FKM,Mechanical seal 32 mm silicon carbide FKM
+GSK-VOL-050200-EPDM,Volute casing gasket 50-200 EPDM
+RNG-WEAR-95-BRZ,Wear ring 95 mm bronze
+SLV-SHAFT-32-SS304,Shaft sleeve 32 mm stainless steel 304
+SEAL-M25-SIC-FKM,Mechanical seal 25 mm silicon carbide FKM
+STTR-3KW-4P-415V,Stator 3 kW four-pole 415 V
+ROTR-3KW-4P,Rotor 3 kW four-pole
+BRG-6205-2RS,Deep groove ball bearing 6205 double sealed
+BRG-6206-2RS-C3,Deep groove ball bearing 6206 C3 clearance
+FAN-MTR-100L-PA66,Motor cooling fan IEC 100L PA66
+TRM-BLK-6P-M5,Six-pole terminal block M5
+STTR-7K5-4P-415V,Stator 7.5 kW four-pole 415 V
+ROTR-7K5-4P,Rotor 7.5 kW four-pole
+BRG-6308-2RS-C3,Deep groove ball bearing 6308 C3 clearance
+BRG-6307-2RS-C3,Deep groove ball bearing 6307 C3 clearance
+FAN-MTR-132M-PA66,Motor cooling fan IEC 132M PA66
+TRM-BLK-6P-M6,Six-pole terminal block M6
+BRG-6205-2RS-C3,Deep groove ball bearing 6205 C3 clearance
+BASE-PMP-032160-MS,Fabricated mild steel baseplate 32-160
+CPG-JAW-090-28X25,Jaw coupling size 090 bore 28 x 25 mm
+GUARD-CPG-090-MS,Mild steel coupling guard size 090
+BASE-PMP-050200-MS,Fabricated mild steel baseplate 50-200
+CPG-JAW-110-38X32,Jaw coupling size 110 bore 38 x 32 mm
+GUARD-CPG-110-MS,Mild steel coupling guard size 110
+BLT-M10X40-8P8-ZN,Hex bolt M10 x 40 grade 8.8 zinc plated
+WSHR-M10-DIN125,Flat washer M10 DIN 125
+NUT-M10-8-ZN,Hex nut M10 grade 8 zinc plated
+PAD-AV-75X75-NBR,Anti-vibration mounting pad 75 x 75 mm NBR
+LABEL-PMP-AL-60X30,Pump identification nameplate aluminium 60 x 30 mm
+MAN-PMP-INSTALL-EN,Pump installation and maintenance manual English

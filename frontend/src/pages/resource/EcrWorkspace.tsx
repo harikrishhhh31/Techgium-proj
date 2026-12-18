@@ -1,0 +1,301 @@
+import { useEffect, useState } from 'react'
+import { Link, Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom'
+import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { datasets, errorMessage, resource, uploadHistory } from '../../api/resource'
+import type { Analysis, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
+import { analysisStatus, queueStage } from './QueueDashboard'
+import type { AnalysisJob } from './QueueDashboard'
+import { DecisionView } from './History'
+import { HistoricalReport, ReportEditor } from './Reports'
+import { Badge, DetailGrid, Dialog, EcrLink, Empty, ErrorBox, Field, Loading, Panel, Table, button, date, ecrHref, human, input, linkStyle, money, number, primary, resourcePath } from './ui'
+import type { Column } from './ui'
+
+const tabs = {
+  overview: 'Overview', readiness: 'Data Readiness', constraints: 'Constraints', impact: 'Impact Analysis',
+  report: 'Resource Report', decision: 'Planner Decision',
+} as const
+type Tab = keyof typeof tabs
+
+export function AnalysisList({ overview, jobs }: { overview: Overview; jobs: Record<number, AnalysisJob> }) {
+  const [query, setQuery] = useState('')
+  const rows = overview.items.filter(item => `ECR-${item.id} ${item.title} ${item.oldPart} ${item.newPart}`.toLowerCase().includes(query.toLowerCase()))
+  const columns: Column<WorkItem>[] = [
+    { id: 'id', label: 'ECR ID', value: x => x.id, render: x => <EcrLink id={x.id} tab="impact" /> },
+    { id: 'title', label: 'Change title', value: x => x.title },
+    { id: 'exposure', label: 'Stock exposure', numeric: true, value: x => x.review.analysis?.exposure.old_obsolete_quantity },
+    { id: 'shortage', label: 'Projected shortage', numeric: true, value: x => x.review.analysis?.new_shortage_quantity },
+    { id: 'lead', label: 'Lead-time feasibility', value: x => x.review.analysis ? x.review.analysis.conflicts.some(c => c.rule_id === 'LEAD_TIME_EXCEEDS_EFFECTIVITY') ? 'Conflict detected' : 'No conflict detected' : 'Pending' },
+    { id: 'conflicts', label: 'Constraint conflicts', numeric: true, value: x => x.review.analysis?.conflicts.length },
+    { id: 'status', label: 'Analysis status', value: x => analysisStatus(x, overview, jobs[x.id]), render: x => <Badge value={analysisStatus(x, overview, jobs[x.id])} /> },
+    { id: 'date', label: 'Last analyzed', value: x => x.review.analysis?.created_at, render: x => date(x.review.analysis?.created_at, true) },
+    { id: 'open', label: 'Action', fixed: true, value: x => x.id, render: x => <Link className={linkStyle} to={ecrHref(x.id, 'impact')}>View details</Link> },
+  ]
+  return <Panel><div className="mb-3 max-w-sm"><Field label="Search analysis"><input className={input} value={query}
+    onChange={event => setQuery(event.target.value)} placeholder="ECR, title, or part number" /></Field></div>
+    <Table rows={rows} columns={columns} getKey={x => x.id} empty="No analysis candidates match this search." /></Panel>
+}
+
+function Impact({ analysis, item, prices, stock, schedules, status }: {
+  analysis: Analysis | null; item: WorkItem; prices: Row[]; stock: { on_hand: number; reserved: number }[];
+  schedules: Row[]; status: string
+}) {
+  if (!analysis) return <Panel title="Impact analysis" action={<Badge value={status} />}>
+    <Empty action={<Link className={linkStyle} to={ecrHref(item.id, 'readiness')}>Review data readiness</Link>}>
+      {status === 'Ready for analysis' ? 'The revision is ready. Run analysis from the workspace header.'
+        : status === 'Processing' ? 'The analysis module is processing this revision.' : 'This revision has no stored analysis run.'}
+    </Empty>
+  </Panel>
+  const oldPrice = prices.find(row => row.part_number === item.oldPart)?.unit_price
+  const newPrice = prices.find(row => row.part_number === item.newPart)?.unit_price
+  const firstNegative = analysis.projection.find(period => period.new_stock < 0)
+  const week = analysis.projection.find(period => period.effectivity)?.week
+  const columns: Column<Analysis['projection'][number]>[] = [
+    { id: 'week', label: 'Week', value: x => x.week, numeric: true },
+    { id: 'start', label: 'Starts', value: x => x.starts, render: x => date(x.starts) },
+    ...(['old_stock', 'new_stock', 'old_po_receipts', 'new_po_receipts', 'old_demand', 'new_demand'] as const).map(key =>
+      ({ id: key, label: human(key), value: (x: Analysis['projection'][number]) => x[key], numeric: true })),
+    { id: 'effective', label: 'Effectivity', value: x => x.effectivity ? 'Effective date' : '' },
+  ]
+  return <div className="space-y-4">
+    <Panel title="Stock projection" action={<Badge value={status} />}>
+      <p className="mb-2 text-sm text-slate-600">Run {analysis.run_id} · {date(analysis.created_at, true)} · Effective {date(analysis.proposed_effective_date)}</p>
+      <div className="h-64 min-w-0"><ResponsiveContainer width="100%" height="100%">
+        <LineChart data={analysis.projection}><CartesianGrid vertical={false} stroke="#e2e8f0" />
+          <XAxis type="number" dataKey="week" domain={['dataMin', 'dataMax']} tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} />
+          <Tooltip /><Legend /><ReferenceLine y={0} stroke="#94a3b8" />
+          {week && <ReferenceLine x={week} label="Effectivity" stroke="#92400e" strokeDasharray="4 4" />}
+          <Line type="monotone" dataKey="old_stock" name="Old-part stock" stroke="#1847a8" dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="new_stock" name="New-part stock" stroke="#0f766e" dot={false} isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer></div>
+    </Panel>
+    <div className="grid gap-4 xl:grid-cols-2">
+      <Panel title="Stock exposure"><DetailGrid pairs={[
+        ['Current old-part inventory', number(stock[0]?.on_hand)], ['Current reserved', number(stock[0]?.reserved)],
+        ['Projected old-part PO receipts', number(analysis.projection.reduce((sum, row) => sum + row.old_po_receipts, 0))],
+        ['Projected old-part consumption', number(analysis.projection.reduce((sum, row) => sum + row.old_demand, 0))],
+        ['Potential obsolete stock', number(analysis.exposure.old_obsolete_quantity)], ['Value at risk', money(analysis.exposure.old_obsolete_value)],
+      ]} /></Panel>
+      <Panel title="Shortage risk"><DetailGrid pairs={[
+        ['Current new-part stock', number(stock[1]?.on_hand)], ['Projected requirement', number(analysis.projection.reduce((sum, row) => sum + row.new_demand, 0))],
+        ['Projected incoming supply', number(analysis.projection.reduce((sum, row) => sum + row.new_po_receipts, 0))],
+        ['Projected shortage', number(analysis.new_shortage_quantity)], ['First negative week', date(firstNegative?.starts)],
+        ['Shortage probability', new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(analysis.new_shortage_probability)],
+      ]} /></Panel>
+      <Panel title="Lead-time check"><DetailGrid pairs={[
+        ['Required delivery date', date(item.proposed_effective_date)],
+        ['First open PO delivery', date(schedules.filter(row => row.part_number === item.newPart && row.status === 'open' && Number(row.open_quantity) > 0)
+          .map(row => String(row.due_date)).sort()[0])],
+        ['Feasibility', analysis.conflicts.find(row => row.rule_id === 'LEAD_TIME_EXCEEDS_EFFECTIVITY')?.message ?? 'No lead-time conflict recorded'],
+      ]} /></Panel>
+      <Panel title="Cost impact"><DetailGrid pairs={[
+        ['Old-part unit price', typeof oldPrice === 'number' ? money(oldPrice) : 'Awaiting finance input'],
+        ['New-part unit price', typeof newPrice === 'number' ? money(newPrice) : 'Awaiting finance input'],
+        ['New-part excess value', money(analysis.exposure.new_excess_value)],
+        ['Stock disposal cost', 'Awaiting finance input'], ['PO cancellation or deferral cost', 'Awaiting finance input'],
+      ]} /></Panel>
+    </div>
+    <Panel title="Weekly netting"><Table rows={analysis.projection} columns={columns} getKey={row => row.week}
+      exportName={`ecr-${item.id}-projection.csv`} settings={false} /></Panel>
+    <Panel title="Scenarios"><Table rows={analysis.scenarios} getKey={x => x.id} settings={false} columns={[
+      { id: 'name', label: 'Scenario', value: x => `${x.id} · ${x.label}` }, { id: 'score', label: 'Score', value: x => x.score, numeric: true },
+      { id: 'shortage', label: 'Shortage quantity', value: x => x.shortage_quantity, numeric: true },
+      { id: 'cost', label: 'Action cost', value: x => x.action_cost, render: x => money(x.action_cost) },
+      { id: 'eligible', label: 'Feasibility', value: x => x.eligible ? 'Eligible' : 'Unavailable' },
+    ]} /></Panel>
+    <Panel title="Constraint conflicts">
+      {analysis.conflicts.length ? <ul className="divide-y">{analysis.conflicts.map((conflict, index) => <li key={index} className="py-3 text-sm">
+        <div className="flex items-center gap-2 font-medium"><Badge value={conflict.severity} />{conflict.message}</div>
+        <p className="mt-1 text-slate-600">{conflict.recommendation}</p>
+      </li>)}</ul> : <Empty>No conflicts recorded for this run.</Empty>}
+    </Panel>
+  </div>
+}
+
+export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onReport }: {
+  overview: Overview; subject: string; jobs: Record<number, AnalysisJob>; setJob: (id: number, job?: AnalysisJob) => void
+  refresh: () => void; onReport: (report: Report) => void
+}) {
+  const { id, tab: routeTab = 'overview' } = useParams()
+  const [params] = useSearchParams()
+  const item = overview.items.find(row => row.id === Number(id))
+  const stage = item && queueStage(item)
+  const showDecisionTab = stage === 'submitted-to-planner' || stage === 'completed'
+  const selectedDecision = params.get('decision')
+  const hasSelectedDecision = item?.review.decisions.some(decision => String(decision.id) === selectedDecision)
+  const tab: Tab = Object.prototype.hasOwnProperty.call(tabs, routeTab) ? routeTab as Tab : 'overview'
+  const [readiness, setReadiness] = useState<Readiness | null>(null)
+  const [prices, setPrices] = useState<Row[]>([])
+  const [orders, setOrders] = useState<Row[]>([])
+  const [restrictions, setRestrictions] = useState<Row[]>([])
+  const [stock, setStock] = useState<{ on_hand: number; reserved: number }[]>([])
+  const [error, setError] = useState('')
+  const [dataError, setDataError] = useState('')
+  const [reload, setReload] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [confirm, setConfirm] = useState<'ready' | 'analysis' | null>(null)
+
+  const oldId = item?.old_part_id
+  const newId = item?.new_part_id
+  const revision = item?.revision
+  useEffect(() => {
+    if (!oldId || !newId || !revision) return
+    const controller = new AbortController()
+    setReadiness(null); setDataError('')
+    const signal = controller.signal
+    const fail = (failure: unknown) => { if (!signal.aborted) setDataError(errorMessage(failure)) }
+    if (!overview.demo) {
+      resource.readiness({ old_part_id: oldId, new_part_id: newId }, signal)
+        .then(value => { if (!signal.aborted) setReadiness(value) }, fail)
+      if (tab === 'impact' || tab === 'constraints') {
+        Promise.all([resource.stock(oldId, signal), resource.stock(newId, signal)])
+          .then(values => { if (!signal.aborted) setStock(values) }, fail)
+        resource.restrictions(signal).then(value => { if (!signal.aborted) setRestrictions(value) }, fail)
+      }
+    }
+    if (tab === 'impact' || tab === 'report') resource.dataset('price', overview.demo, signal)
+      .then(value => { if (!signal.aborted) setPrices(value) }, fail)
+    if (tab === 'impact') resource.dataset('po', overview.demo, signal)
+      .then(value => { if (!signal.aborted) setOrders(value) }, fail)
+    return () => controller.abort()
+  }, [oldId, newId, revision, reload, overview.demo, tab])
+
+  if (!item) return <Empty action={<Link className={linkStyle} to={resourcePath + '/queue/all'}>Return to ECR queue</Link>}>
+    This ECR is unavailable in the Resource queue.
+  </Empty>
+
+  const status = analysisStatus(item, overview, jobs[item.id])
+  const analysis = item.review.analysis
+  const reportRevision = Number(params.get('revision'))
+  const constraints = overview.constraints.filter(rule => rule.active !== false &&
+    (rule.part_id == null || [item.old_part_id, item.new_part_id].includes(rule.part_id))
+    && (!rule.effective_from || rule.effective_from <= item.proposed_effective_date)
+    && (!rule.effective_until || rule.effective_until >= item.proposed_effective_date))
+  const related = restrictions.filter(rule => rule.part_number === item.oldPart || rule.part_number === item.newPart)
+  const allowed = !overview.demo && !busy
+  const markReady = allowed && readiness?.can_mark_ready
+  async function perform(action: 'ready' | 'analysis', target: WorkItem) {
+    if (!allowed) return
+    setBusy(true); setError(''); setNotice(''); setConfirm(null)
+    try {
+      if (action === 'ready') {
+        onReport(await resource.ready(target))
+        setNotice('Revision marked ready for analysis.')
+      } else {
+        setJob(target.id, 'Processing')
+        await resource.analyze(target)
+        setJob(target.id)
+        setNotice('Analysis completed.')
+        refresh()
+      }
+    } catch (failure) {
+      if (action === 'analysis') setJob(target.id, 'Failed')
+      setError(errorMessage(failure))
+    } finally { setBusy(false) }
+  }
+
+  let action
+  if (!item.report?.ready_for_analysis) {
+    action = <button className={primary} disabled={!markReady} onClick={() => setConfirm('ready')}
+      title={!markReady ? 'Resolve the backend readiness checks before proceeding' : undefined}>Mark ready for analysis</button>
+  } else if (!analysis || status === 'Outdated' || status === 'Failed') {
+    action = <button className={primary} disabled={!allowed || status === 'Processing'} onClick={() => setConfirm('analysis')}>
+      {status === 'Processing' ? 'Analysis processing…' : 'Run analysis'}</button>
+  } else if (item.report?.status === 'submitted') {
+    action = <div className="flex flex-col items-stretch gap-2">
+      <Link className={primary} to={ecrHref(item.id, 'report')}>View Resource report</Link>
+      <Link className={button} to={ecrHref(item.id, 'report') + '?preview=1'}>Preview report</Link>
+    </div>
+  } else {
+    action = <div className="flex flex-col items-stretch gap-2">
+      <Link className={primary} to={ecrHref(item.id, 'report') + '?submit=1'}>Submit to Planner</Link>
+      <Link className={button} to={ecrHref(item.id, 'report') + '?preview=1'}>Preview report</Link>
+    </div>
+  }
+
+  if (tab === 'decision' && !showDecisionTab && !hasSelectedDecision) {
+    return <Navigate to={ecrHref(item.id)} replace />
+  }
+
+  return <div className="space-y-4">
+    <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2"><strong className="text-xs text-brand-700">ECR-{item.id} · Revision {item.revision}</strong>
+            <Badge value={item.priority} /><Badge value={item.status} /></div>
+          <h2 className="mt-2 text-lg font-semibold">{item.title}</h2>
+          <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-slate-600"><span>{item.oldPart} → {item.newPart}</span>
+            <span>Effective {date(item.proposed_effective_date)}</span><span>Requester: {item.requester}</span></p>
+        </div>{action}
+      </div>
+      <nav aria-label="ECR workspace" className="flex overflow-x-auto border-t border-slate-200 px-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+        {Object.entries(tabs).filter(([key]) => key !== 'decision' || showDecisionTab).map(([key, label]) => <NavLink key={key} to={ecrHref(item.id, key)}
+          className={`whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500 ${key === tab ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-brand-700'}`}>{label}</NavLink>)}
+      </nav>
+    </div>
+    {notice && <p role="status" className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
+    {error && <ErrorBox text={error} />}
+    {dataError && <ErrorBox text={dataError} retry={() => setReload(value => value + 1)} />}
+    {tab === 'overview' && <>
+      <Panel title="Original change request"><DetailGrid pairs={[
+        ['Reason for change', item.reason], ['Change type', item.change_type], ['Affected products', item.affected_products?.join(', ')],
+        ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
+        ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
+        ['Expected benefit', item.expected_benefit], ['Customer or market basis', item.customer_or_market_basis],
+        ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
+      ]} /></Panel>
+      <Panel title="Resource assessment progress"><div className="flex flex-wrap gap-3 text-sm">
+        <Link className={linkStyle} to={ecrHref(item.id, 'readiness')}><Badge value={item.report?.ready_for_analysis ? 'Data ready' : 'Data pending'} /></Link>
+        <Link className={linkStyle} to={ecrHref(item.id, 'impact')}><Badge value={status} /></Link>
+        <Link className={linkStyle} to={ecrHref(item.id, 'report')}><Badge value={item.report?.status ?? 'Report not started'} /></Link>
+      </div></Panel>
+    </>}
+    {tab === 'readiness' && <Panel title="Dataset checklist">
+      {!readiness && !overview.demo && !dataError && <Loading label="Checking both affected parts" />}
+      <p className="mb-3 text-sm text-slate-600">Inventory and demand for both replacement parts are required by the backend. Other datasets add context to the analysis.</p>
+      <div className="overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"><table className="w-full text-left text-sm">
+        <thead className="border-b bg-slate-50 text-xs"><tr>{['Dataset', 'Affected records', 'Last successful upload', 'Resolve'].map(label => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
+        <tbody className="divide-y">{Object.entries(datasets).map(([key, label]) => {
+          const kind = key as Dataset
+          const missing = readiness?.missing.filter(issue => issue.field === kind) ?? []
+          const confirmed = readiness?.mandatory_datasets.includes(kind)
+          const update = uploadHistory(overview.activities, kind).find(event => event.action === 'resource.uploaded')
+          return <tr key={kind}><td className="p-2 font-medium">{label}</td><td className="p-2"><Badge value={missing.length ? 'Missing data' : confirmed ? 'Ready' : overview.counts[kind] ? 'Loaded' : 'Optional'} />
+            {missing.length > 0 && <span className="ml-2 text-xs text-red-800">{missing.map(issue => issue.part_number).join(', ')}</span>}</td>
+            <td className="p-2">{date(update?.created_at, true)}{update ? ` · ${update.actor}` : ''}</td>
+            <td className="p-2"><Link className={linkStyle} to={`${resourcePath}/data/${kind}`}>Open dataset</Link></td></tr>
+        })}</tbody>
+      </table></div>
+    </Panel>}
+    {tab === 'constraints' && <>
+      <Panel title="Applicable planning constraints"><Table rows={constraints} settings={false}
+        getKey={rule => rule.constraint_type + rule.name + rule.part_id}
+        columns={[
+          { id: 'name', label: 'Constraint', value: x => x.name }, { id: 'type', label: 'Type', value: x => human(x.constraint_type) },
+          { id: 'value', label: 'Limit or window', value: x => x.value }, { id: 'scope', label: 'Scope', value: x => x.part_number ?? (x.part_id ? String(x.part_id) : 'All materials') },
+          { id: 'reason', label: 'Reason', value: x => x.reason },
+        ]} empty="No active constraints apply to these parts on the proposed date." /></Panel>
+      <Panel title="Supplier restrictions"><Table rows={related} settings={false} getKey={row => String(row.supplier_code) + row.part_number}
+        columns={[
+          { id: 'supplier', label: 'Supplier', value: x => String(x.supplier_code) }, { id: 'part', label: 'Material', value: x => String(x.part_number) },
+          { id: 'reason', label: 'Restriction reason', value: x => String(x.reason) },
+        ]} empty="No restrictions recorded for the replacement parts." /></Panel>
+      <Panel title="Identified conflicts">{analysis?.conflicts.length
+        ? <ul className="divide-y">{analysis.conflicts.map((conflict, index) => <li key={index} className="py-2 text-sm"><Badge value={conflict.severity} /> <span>{conflict.message}</span></li>)}</ul>
+        : <Empty>{analysis ? 'No conflicts in the current analysis.' : 'Run analysis to check identified conflicts.'}</Empty>}</Panel>
+    </>}
+    {tab === 'impact' && <Impact analysis={analysis} item={item} prices={prices} stock={stock} schedules={orders} status={status} />}
+    {tab === 'report' && (reportRevision > 0 && reportRevision !== item.revision
+      ? <HistoricalReport key={`${item.id}-${reportRevision}`} id={item.id} revision={reportRevision} />
+      : <ReportEditor key={`${item.id}-${item.revision}`} item={item} subject={subject} demo={overview.demo} onSaved={onReport} />)}
+    {tab === 'decision' && <DecisionView key={`${item.id}-${selectedDecision ?? item.review.decisions[0]?.id}`}
+      item={item} subject={subject} selected={selectedDecision} />}
+    {confirm && <Dialog title={confirm === 'ready' ? 'Mark revision ready' : 'Run impact analysis'} close={() => setConfirm(null)}>
+      <p className="mb-4 text-sm">{confirm === 'ready' ? 'Confirm that Resource Planning has reviewed the required data for both parts.'
+        : 'The Analysis module will evaluate this ECR revision against the current planning data.'}</p>
+      <button className={primary} onClick={() => void perform(confirm, item)}>Confirm</button>
+      <button className={`${button} ml-2`} onClick={() => setConfirm(null)}>Cancel</button>
+    </Dialog>}
+  </div>
+}

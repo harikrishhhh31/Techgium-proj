@@ -1,20 +1,83 @@
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
+import { api, ApiError } from './api/client'
+import type { WorkspaceRole } from './api/client'
 import Dashboard from './pages/Dashboard'
 import ChangeControl from './pages/ChangeControl'
 import MaterialPlanning from './pages/MaterialPlanning'
 import ResourcePlanning from './pages/ResourcePlanning'
 import ECRDetail from './pages/ECRDetail'
 import DecisionLog from './pages/DecisionLog'
+import WorkspaceDashboard, { workspaces } from './pages/WorkspaceDashboard'
+import ResourceWorkspace from './pages/resource/ResourceWorkspace'
+import ResourceManagerDocs from './pages/docs/ResourceManagerDocs'
+
+const docsMode = typeof window !== 'undefined' && (window.location.hostname.startsWith('docs.') || window.location.pathname.startsWith('/docs'))
 
 const nav = [
-  { to: '/', label: 'Executive Dashboard' },
+  { to: '/dashboard', label: 'Executive Dashboard' },
   { to: '/change-control', label: 'Change Control' },
   { to: '/material-planning', label: 'Material Planning' },
   { to: '/resource-planning', label: 'Resource Planning' },
   { to: '/decisions', label: 'Decision Log' },
 ]
 
-export default function App() {
+function DocsRoutes() {
+  return <Routes>
+    <Route path="/" element={<ResourceManagerDocs />} />
+    <Route path="/docs" element={<ResourceManagerDocs />} />
+    <Route path="/docs/resource-manager" element={<ResourceManagerDocs />} />
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </Routes>
+}
+
+function MainApp() {
+  const [sessionState, setSessionState] = useState<'checking' | 'allowed' | 'denied' | 'unavailable'>('checking')
+  const [workspace, setWorkspace] = useState<WorkspaceRole | null>(null)
+  const [subject, setSubject] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.session(controller.signal).then(
+      session => {
+        if (!controller.signal.aborted) {
+          setWorkspace(session.workspace_role ?? (session.roles.length === 1 && session.roles[0] === 'resource_manager'
+            ? 'resource_manager' : null))
+          setSubject(session.sub)
+          setSessionState(session.roles.length ? 'allowed' : 'denied')
+        }
+      },
+      error => {
+        if (controller.signal.aborted || (error instanceof ApiError && error.status === 401)) return
+        setSessionState(error instanceof ApiError && error.status === 403 ? 'denied' : 'unavailable')
+      },
+    )
+    return () => controller.abort()
+  }, [])
+
+  if (sessionState !== 'allowed') {
+    return (
+      <main className="min-h-screen bg-slate-100 p-6 text-sm text-slate-900">
+        {sessionState === 'checking' && <p role="status">Checking your session…</p>}
+        {sessionState === 'denied' && <p role="alert">Your account cannot access this workspace.</p>}
+        {sessionState === 'unavailable' && <p role="alert">Sign-in is unavailable. Try reloading the page.</p>}
+      </main>
+    )
+  }
+
+  if (workspace === 'resource_manager') {
+    return <Routes>
+      <Route path="/" element={<Navigate to="/resource-planning" replace />} />
+      <Route path="/resource-planning/*" element={<ResourceWorkspace subject={subject} />} />
+      <Route path="/dashboard" element={<Dashboard />} />
+      <Route path="/change-control" element={<ChangeControl />} />
+      <Route path="/material-planning" element={<MaterialPlanning />} />
+      <Route path="/ecr/:id" element={<ECRDetail />} />
+      <Route path="/decisions" element={<DecisionLog />} />
+      <Route path="*" element={<Navigate to="/resource-planning" replace />} />
+    </Routes>
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
       <aside className="w-64 bg-brand-900 text-white flex flex-col">
@@ -24,7 +87,7 @@ export default function App() {
           <div className="text-xs text-blue-200 mt-2">AI-driven material & sourcing decisions</div>
         </div>
         <nav className="p-3 space-y-1 flex-1">
-          {nav.map(n => (
+          {(workspace ? [{ to: '/', label: workspaces[workspace].title }, ...nav] : nav).map(n => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}
               className={({isActive}) => `block px-3 py-2 rounded-md text-sm ${isActive ? 'bg-white/15 text-white' : 'text-blue-100 hover:bg-white/10'}`}>
               {n.label}
@@ -32,7 +95,7 @@ export default function App() {
           ))}
         </nav>
         <div className="p-4 text-xs text-blue-200 border-t border-white/10">
-          Synthetic demo data. Deterministic engines + AI explanations.
+          Deterministic engines + AI explanations.
         </div>
       </aside>
       <main className="flex-1 min-w-0">
@@ -41,11 +104,21 @@ export default function App() {
             <h1 className="text-xl font-semibold">Resilient Material & Sourcing Decisions</h1>
             <p className="text-sm text-slate-500">Change Control - Material Planning - Resource Planning</p>
           </div>
-          <div className="text-xs text-slate-500">API: /api</div>
+          <button
+            className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-100"
+            onClick={() => {
+              setSessionState('checking')
+              api.logout().catch(() => setSessionState('unavailable'))
+            }}
+            type="button"
+          >
+            Sign out
+          </button>
         </header>
         <div className="p-6">
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={workspace ? <WorkspaceDashboard role={workspace} /> : <Dashboard />} />
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/change-control" element={<ChangeControl />} />
             <Route path="/material-planning" element={<MaterialPlanning />} />
             <Route path="/resource-planning" element={<ResourcePlanning />} />
@@ -56,5 +129,10 @@ export default function App() {
       </main>
     </div>
   )
+}
+
+export default function App() {
+  if (docsMode) return <DocsRoutes />
+  return <MainApp />
 }
 

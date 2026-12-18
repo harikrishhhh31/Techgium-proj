@@ -1,0 +1,42 @@
+{
+  "ifResourceExists": "SKIP",
+  "roles": {
+    "realm": [
+      {"name": "planner"},
+      {"name": "resource_manager"},
+      {"name": "change_manager"}
+    ]
+  },
+  "users": [
+    {
+      "username": "plan@dev.com",
+      "email": "plan@dev.com",
+      "firstName": "Planner",
+      "lastName": "Demo",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": ["planner"],
+      "credentials": [{"type": "password", "value": "dev@123", "temporary": false}]
+    },
+    {
+      "username": "res@dev.com",
+      "email": "res@dev.com",
+      "firstName": "Resource Manager",
+      "lastName": "Demo",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": ["resource_manager"],
+      "credentials": [{"type": "password", "value": "dev@123", "temporary": false}]
+    },
+    {
+      "username": "change@dev.com",
+      "email": "change@dev.com",
+      "firstName": "Change Manager",
+      "lastName": "Demo",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": ["change_manager"],
+      "credentials": [{"type": "password", "value": "dev@123", "temporary": false}]
+    }
+  ]
+}

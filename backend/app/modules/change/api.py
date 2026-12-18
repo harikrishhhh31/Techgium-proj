@@ -1,0 +1,114 @@
+"""Public Change Management workflow, events, and HTTP routes."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.modules.auth.api import get_current_user, require_role
+
+from . import workflow
+from .schemas import ECRFields, Status, StatusChange
+from .workflow import (
+    create_ecr,
+    edit_ecr,
+    get_ecr,
+    get_revision,
+    list_ecrs,
+    pending_submissions,
+    publish_impact_summary,
+    publish_planner_decision,
+    update_ecr_status,
+)
+
+router = APIRouter(prefix="/change-control/ecrs", tags=["change-management"])
+Db = Annotated[Session, Depends(get_db)]
+Actor = Annotated[dict, Depends(get_current_user)]
+requester_role = Depends(require_role("change_manager"))
+
+
+@router.post(
+    "",
+    summary="Create an engineering change request draft",
+    status_code=201,
+    dependencies=[requester_role],
+)
+def create(payload: ECRFields, db: Db, actor: Actor):
+    return create_ecr(payload.model_dump(mode="json"), db=db, actor=actor)
+
+
+@router.get("", summary="List your engineering change requests", dependencies=[requester_role])
+def list_requests(db: Db, actor: Actor):
+    return list_ecrs(db=db, requester_subject=actor["sub"])
+
+
+@router.get(
+    "/resource-queue",
+    summary="List submitted ECR revisions for Resource Planning",
+    dependencies=[Depends(require_role("resource_manager"))],
+)
+def resource_queue(db: Db):
+    return [
+        {**get_revision(ecr["id"], ecr["revision"], db=db)["fields"],
+         **{key: ecr[key] for key in ("id", "status", "revision", "updated_at")}}
+        for ecr in list_ecrs(db=db) if ecr["revision"]
+    ]
+
+
+@router.get(
+    "/{ecr_id}/revisions/{revision}/resource-view",
+    summary="Read a submitted revision for Resource Planning",
+    dependencies=[Depends(require_role("resource_manager"))],
+)
+def resource_revision(ecr_id: int, revision: int, db: Db):
+    return get_revision(ecr_id, revision, db=db)
+
+
+@router.get("/{ecr_id}", summary="Read your engineering change request", dependencies=[requester_role])
+def read(ecr_id: int, db: Db, actor: Actor):
+    return workflow.requester_ecr(ecr_id, db=db, actor=actor)
+
+
+@router.put("/{ecr_id}", summary="Edit a draft or returned ECR", dependencies=[requester_role])
+def edit(ecr_id: int, payload: ECRFields, db: Db, actor: Actor):
+    return edit_ecr(ecr_id, payload.model_dump(mode="json"), db=db, actor=actor)
+
+
+@router.post("/{ecr_id}/submit", summary="Submit the ECR as a new revision", dependencies=[requester_role])
+def submit(ecr_id: int, db: Db, actor: Actor):
+    return update_ecr_status(ecr_id, Status.SUBMITTED, db=db, actor=actor)
+
+
+@router.patch("/{ecr_id}/status", summary="Submit an ECR or move it under review")
+def set_status(ecr_id: int, payload: StatusChange, db: Db, actor: Actor):
+    if payload.status not in {Status.SUBMITTED, Status.UNDER_REVIEW}:
+        raise HTTPException(409, "Record review decisions through the Planner API")
+    return update_ecr_status(ecr_id, payload.status, db=db, actor=actor, comment=payload.comment)
+
+
+@router.get(
+    "/{ecr_id}/revisions",
+    summary="List the ECR's submitted revisions",
+    dependencies=[requester_role],
+)
+def revisions(ecr_id: int, db: Db, actor: Actor):
+    return workflow.list_revisions(ecr_id, db=db, actor=actor)
+
+
+@router.get(
+    "/{ecr_id}/feedback",
+    summary="Read ECR status history and feedback",
+    dependencies=[requester_role],
+)
+def feedback(ecr_id: int, db: Db, actor: Actor):
+    return workflow.list_feedback(ecr_id, db=db, actor=actor)
+
+
+@router.get(
+    "/{ecr_id}/review",
+    summary="Read the ECR's impact summary and planner decision",
+    dependencies=[requester_role],
+)
+def review(ecr_id: int, db: Db, actor: Actor):
+    return workflow.review_summary(ecr_id, db=db, actor=actor)

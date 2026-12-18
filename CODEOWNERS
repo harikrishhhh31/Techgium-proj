@@ -1,0 +1,7 @@
+# Module ownership for TECHgium modular monolith
+/backend/app/modules/auth/      @Srivaithyanathan
+/backend/app/modules/change/    @Srivaithyanathan
+/backend/app/modules/resource/  @Srivaithyanathan
+/backend/app/modules/analysis/  @Srivaithyanathan
+/backend/app/modules/planner/   @Srivaithyanathan
+/backend/app/modules/audit/     @Srivaithyanathan

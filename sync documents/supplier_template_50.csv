@@ -1,0 +1,51 @@
+supplier_code,name,lead_time_days,on_time_rate
+V100021,Kaveron Precision Castings Pvt Ltd,28,0.89
+V100034,Tavira Industrial Machining Pvt Ltd,21,0.90
+V100047,Nivaron Sealing Systems Pvt Ltd,14,0.91
+V100052,Orvanta Bearing Distributors LLP,10,0.92
+V100063,Asteron Electrical Components Pvt Ltd,18,0.93
+V100079,Velmora Cable Products Pvt Ltd,12,0.94
+V100088,Triveno Fastener Works LLP,7,0.95
+V100105,Meralux Fabrication Pvt Ltd,21,0.96
+V100116,Cendora Industrial Controls Pvt Ltd,18,0.97
+V100129,Avyron Polymer Engineering Pvt Ltd,10,0.98
+V100142,Nexora Assembly Services Pvt Ltd,28,0.88
+V100156,Solvanta Industrial Packaging LLP,7,0.89
+V100200,Arveth Precision Castings Pvt Ltd,26,0.85
+V100201,Kelmor Precision Castings Pvt Ltd,27,0.86
+V100202,Nivethra Precision Castings Pvt Ltd,28,0.87
+V100203,Darsen Precision Castings Pvt Ltd,29,0.88
+V100204,Trivora Precision Castings Pvt Ltd,30,0.89
+V100205,Maviron Precision Castings Pvt Ltd,26,0.90
+V100206,Orelith Precision Castings Pvt Ltd,27,0.91
+V100207,Kaventra Precision Castings Pvt Ltd,28,0.92
+V100208,Virelax Precision Castings Pvt Ltd,29,0.93
+V100209,Senvora Precision Castings Pvt Ltd,30,0.94
+V100210,Neravik Industrial Machining Pvt Ltd,19,0.95
+V100211,Veltrix Industrial Machining Pvt Ltd,20,0.96
+V100212,Orvatek Industrial Machining Pvt Ltd,21,0.97
+V100213,Avarion Industrial Machining Pvt Ltd,22,0.98
+V100214,Melvanta Industrial Machining Pvt Ltd,23,0.99
+V100215,Torvex Industrial Machining Pvt Ltd,19,0.85
+V100216,Elvarin Industrial Machining Pvt Ltd,20,0.86
+V100217,Stravik Industrial Machining Pvt Ltd,21,0.87
+V100218,Cedrava Industrial Machining Pvt Ltd,22,0.88
+V100219,Norlith Industrial Machining Pvt Ltd,23,0.89
+V100220,Vaytrex Industrial Machining Pvt Ltd,19,0.90
+V100221,Mervanik Industrial Machining Pvt Ltd,20,0.91
+V100222,Avyther Sealing Systems Pvt Ltd,14,0.92
+V100223,Zenvara Sealing Systems Pvt Ltd,15,0.93
+V100224,Ostren Sealing Systems Pvt Ltd,16,0.94
+V100225,Tervanik Sealing Systems Pvt Ltd,12,0.95
+V100226,Delvoro Sealing Systems Pvt Ltd,13,0.96
+V100227,Karveth Bearing Distributors LLP,10,0.97
+V100228,Vestrava Bearing Distributors LLP,11,0.98
+V100229,Miravon Bearing Distributors LLP,12,0.99
+V100230,Lunvatek Bearing Distributors LLP,8,0.85
+V100231,Talveth Bearing Distributors LLP,9,0.86
+V100232,Ervanta Electrical Components Pvt Ltd,18,0.87
+V100233,Sovarik Electrical Components Pvt Ltd,19,0.88
+V100234,Praveth Electrical Components Pvt Ltd,20,0.89
+V100235,Naviron Electrical Components Pvt Ltd,16,0.90
+V100236,Raventra Electrical Components Pvt Ltd,17,0.91
+V100237,Belvatek Electrical Components Pvt Ltd,18,0.92
