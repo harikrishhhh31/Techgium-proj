@@ -99,6 +99,10 @@ export const resource = {
       throw error
     })
     if (queue === null) return demoOverview()
+    for (const ecr of queue) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      await api.post(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/prepare`, {})
+    }
     const [parts, counts, activities, constraints, decisions, reports] = await Promise.all([
       api.get<Part[]>('/parts', signal),
       api.get<Record<Dataset, number>>(`${base}/datasets`, signal),

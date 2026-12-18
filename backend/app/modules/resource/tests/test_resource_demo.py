@@ -4,7 +4,7 @@ from sqlalchemy.orm import sessionmaker
 
 import seed_resource_demo as demo
 from app.db.initialize import initialize_database
-from app.api.resource_assessment import assessment_context
+from app.api.resource_assessment import assessment_context, prepare
 from app.modules.auth.models import AuthUser
 from app.modules.auth.seed_local import DEFAULT_DEMO_ACCOUNTS
 from app.modules.resource import api as resource
@@ -44,5 +44,16 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
                              for row in reports})
         assert len(runs[0]) == 5
         assert runs[0] == runs[1]
+        with sessions() as db:
+            actor = {"sub": "res@dev.com"}
+            for report in resource.list_reports(db=db):
+                args = report["ecr_id"], report["revision"], db, actor
+                prepared = prepare(*args)
+                assert prepare(*args)["version"] == prepared["version"]
+                if report["status"] == "submitted":
+                    assert prepared == report
+                else:
+                    assert prepared["generated_fields"]["summary"]
+                    assert prepared["summary"] == report["summary"]
     finally:
         engine.dispose()
