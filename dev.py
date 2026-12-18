@@ -15,21 +15,29 @@ BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 
 
-def seed_users(env: dict[str, str]) -> None:
-    print("[dev] Seeding demo users if missing...")
+def seed_development_data(env: dict[str, str]) -> None:
+    print("[dev] Seeding demo users and Resource assessments if missing...")
     code = r"""
 import sys
 sys.path.insert(0, ".")
 import app.main  # registers models and creates tables
 from app.db.session import SessionLocal
+from app.api.seed_resource_assessments import seed_resource_assessments
+from app.core.config import settings
 from app.modules.auth.models import AuthUser
 from app.modules.auth.seed_local import seed_demo_users
+
+if settings.ENV.casefold() != "development":
+    sys.exit(0)
 
 with SessionLocal.begin() as db:
     created = seed_demo_users(db, password=None)
 
 with SessionLocal() as db:
     total = db.query(AuthUser).count()
+    reports = seed_resource_assessments(db)
+for ecr_id, title in reports:
+    print(f"[dev] ECR-{ecr_id}: {title}")
 print(f"[dev] Demo users ready (created={created}, total={total})")
 """
     subprocess.run([sys.executable, "-c", code], cwd=BACKEND, env=env, check=True)
@@ -39,7 +47,7 @@ def main() -> int:
     env = os.environ.copy()
     env.setdefault("DATABASE_URL", f"sqlite:///{(BACKEND / 'techgium.db').as_posix()}")
 
-    seed_users(env)
+    seed_development_data(env)
 
     backend_cmd = [
         sys.executable,

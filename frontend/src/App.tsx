@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { api, ApiError } from './api/client'
 import type { WorkspaceRole } from './api/client'
 import Dashboard from './pages/Dashboard'
@@ -9,6 +9,10 @@ import ResourcePlanning from './pages/ResourcePlanning'
 import ECRDetail from './pages/ECRDetail'
 import DecisionLog from './pages/DecisionLog'
 import WorkspaceDashboard, { workspaces } from './pages/WorkspaceDashboard'
+import ResourceWorkspace from './pages/resource/ResourceWorkspace'
+import ResourceManagerDocs from './pages/docs/ResourceManagerDocs'
+
+const docsMode = typeof window !== 'undefined' && (window.location.hostname.startsWith('docs.') || window.location.pathname.startsWith('/docs'))
 
 const nav = [
   { to: '/dashboard', label: 'Executive Dashboard' },
@@ -18,16 +22,28 @@ const nav = [
   { to: '/decisions', label: 'Decision Log' },
 ]
 
-export default function App() {
+function DocsRoutes() {
+  return <Routes>
+    <Route path="/" element={<ResourceManagerDocs />} />
+    <Route path="/docs" element={<ResourceManagerDocs />} />
+    <Route path="/docs/resource-manager" element={<ResourceManagerDocs />} />
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </Routes>
+}
+
+function MainApp() {
   const [sessionState, setSessionState] = useState<'checking' | 'allowed' | 'denied' | 'unavailable'>('checking')
   const [workspace, setWorkspace] = useState<WorkspaceRole | null>(null)
+  const [subject, setSubject] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
     api.session(controller.signal).then(
       session => {
         if (!controller.signal.aborted) {
-          setWorkspace(session.workspace_role ?? null)
+          setWorkspace(session.workspace_role ?? (session.roles.length === 1 && session.roles[0] === 'resource_manager'
+            ? 'resource_manager' : null))
+          setSubject(session.sub)
           setSessionState(session.roles.length ? 'allowed' : 'denied')
         }
       },
@@ -47,6 +63,19 @@ export default function App() {
         {sessionState === 'unavailable' && <p role="alert">Sign-in is unavailable. Try reloading the page.</p>}
       </main>
     )
+  }
+
+  if (workspace === 'resource_manager') {
+    return <Routes>
+      <Route path="/" element={<Navigate to="/resource-planning" replace />} />
+      <Route path="/resource-planning/*" element={<ResourceWorkspace subject={subject} />} />
+      <Route path="/dashboard" element={<Dashboard />} />
+      <Route path="/change-control" element={<ChangeControl />} />
+      <Route path="/material-planning" element={<MaterialPlanning />} />
+      <Route path="/ecr/:id" element={<ECRDetail />} />
+      <Route path="/decisions" element={<DecisionLog />} />
+      <Route path="*" element={<Navigate to="/resource-planning" replace />} />
+    </Routes>
   }
 
   return (
@@ -100,5 +129,10 @@ export default function App() {
       </main>
     </div>
   )
+}
+
+export default function App() {
+  if (docsMode) return <DocsRoutes />
+  return <MainApp />
 }
 

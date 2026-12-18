@@ -66,11 +66,16 @@ cd frontend && npm install
 
 ### 2. Initialize the database and configure login
 
-The backend creates the database schema on startup. For manual schema setup, run:
+The backend initializes SQLite on startup using [schema.sql](backend/app/db/schema.sql).
+To initialize the configured database manually from the repository root, run:
 
-`ash
-bash scripts/migrate.sh
-`
+```bash
+source /opt/myenv/bin/activate
+PYTHONPATH=backend python -m app.db.initialize
+```
+
+Both paths create missing tables and indexes and preserve existing data.
+Changes to existing tables require a separate migration.
 
 Configure the [Keycloak client](backend/app/modules/auth/README.md) and import the three demo users into a development realm. Serve the app over HTTPS so browsers can use its Secure session cookie.
 
@@ -141,10 +146,22 @@ cd frontend && npm run build
 - **Synthetic data is labeled** (demand_history.source = synthetic) and loaded by backend integration tests.
 - **Deterministic engines** handle impact/optimization/conflict calculations. LLM is used only for extraction/briefing (optional) and never computes numbers.
 - **Forecasting metrics** (MAE/RMSE/MAPE and shortage backtest) are reported from holdout evaluation on available history; synthetic data limits real-world accuracy claims.
-- **SQLite** is used for local reproducibility; schema is SQLAlchemy-managed.
+- **SQLite** is used for local reproducibility; the initial schema is defined in `backend/app/db/schema.sql`.
 
 ## Known limitations
 
 - Forecasting is a lightweight ML baseline, not a production AutoML pipeline.
 - LLM extraction/brief requires external API key; fallback is deterministic.
 - Docker build requires internet access to pull base images and npm/pip packages.
+
+### Resource assessment demo reports
+
+Local development startup (`python dev.py` from the project virtual environment)
+seeds five identifiable Resource assessments through the normal Resource, Change,
+and Analysis APIs. Existing demo reports are reused on subsequent runs. The
+fixture uses dedicated part IDs, warehouse balances, and POs so it can demonstrate
+the five scenarios without replacing previously imported planning rows.
+
+The assessments are available under **Resource Reports → All Reports**. Three are
+submitted and two are drafts. Demo prices use INR. Set `PLANNING_CURRENCY` to an
+ISO currency code when the production dataset has a known common currency.

@@ -114,7 +114,7 @@ def record_decision(ecr_id: int, payload: DecisionInput, *, db: Session, actor: 
         if (run["ecr_id"], run["revision"]) != (ecr_id, revision):
             raise HTTPException(422, "The analysis run must belong to the current ECR revision")
     else:
-        run = analysis_api.get_latest_run(ecr_id, revision, db=db)
+        run = _review_run(ecr_id, revision, resource_api.get_report(ecr_id, revision, db=db), db)
     if payload.selected_scenario and (
         not run or payload.selected_scenario not in {
             scenario["id"] for scenario in run["scenarios"] if scenario["eligible"]
@@ -178,6 +178,12 @@ def inbox(db: Db):
     ))
 
 
+def _review_run(ecr_id: int, revision: int, report: dict | None, db: Session) -> dict | None:
+    reference = (report.get("analysis_reference") or {}) if report and report["status"] == "submitted" else {}
+    return (analysis_api.get_verified_numbers(reference["run_id"], db=db) if reference
+            else analysis_api.get_latest_run(ecr_id, revision, db=db))
+
+
 @router.get("/ecrs/{ecr_id}/review", summary="Read the ECR revision, Resource report, and analysis")
 def review(ecr_id: int, db: Db):
     ecr = _submitted(ecr_id, db)
@@ -190,7 +196,7 @@ def review(ecr_id: int, db: Db):
     return {
         "ecr": {**record, "status": ecr["status"]},
         "resource_report": report if report and report["status"] == "submitted" else None,
-        "analysis": analysis_api.get_latest_run(ecr_id, revision, db=db),
+        "analysis": _review_run(ecr_id, revision, report, db),
         "decisions": list_decisions(db=db, ecr_id=ecr_id),
         "comments": [_comment_data(comment) for comment in comments],
     }

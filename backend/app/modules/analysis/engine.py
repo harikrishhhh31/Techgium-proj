@@ -103,6 +103,8 @@ def _net(
     peak_old = peak_new = 0.0
     weeks = []
     weekly = dict.fromkeys(("old_po_receipts", "new_po_receipts", "old_demand", "new_demand"), 0.0)
+    opening = (old, new)
+    minimum = [float("inf"), float("inf")]
     for day in range(horizon * 7):
         old += old_receipts[day]
         new += new_receipts[day]
@@ -121,6 +123,7 @@ def _net(
         peak_old = max(peak_old, -old)
         peak_new = max(peak_new, -new)
         if keep_weeks:
+            minimum = [min(minimum[0], old), min(minimum[1], new)]
             weekly["old_po_receipts"] += old_receipts[day]
             weekly["new_po_receipts"] += new_receipts[day]
             weekly["old_demand"] += old_demand
@@ -129,7 +132,12 @@ def _net(
                 weeks.append({
                     **{key: round(value, 6) for key, value in weekly.items()},
                     "old_stock": round(old, 6), "new_stock": round(new, 6),
+                    "old_opening": round(opening[0], 6), "new_opening": round(opening[1], 6),
+                    "old_shortage": round(max(0, -minimum[0]), 6), "new_shortage": round(max(0, -minimum[1]), 6),
+                    "old_min_stock": round(minimum[0], 6), "new_min_stock": round(minimum[1], 6),
                 })
+                opening = (old, new)
+                minimum = [float("inf"), float("inf")]
                 weekly = dict.fromkeys(weekly, 0.0)
     return {
         "old_balance": round(old, 6), "new_balance": round(new, 6),
@@ -157,13 +165,15 @@ def _total_value(exposure: dict) -> float | None:
     return old + new if old is not None and new is not None else None
 
 
-def _applicable(snapshot: dict, part_ids: set[int], kind: str) -> list[dict]:
+def _applicable(snapshot: dict, part_ids: set[int], kind: str, effective: date) -> list[dict]:
+    proposed = effective.isoformat()
     return [row for row in snapshot["constraints"] if row["constraint_type"] == kind
-            and (row.get("part_id") is None or row["part_id"] in part_ids)]
+            and (row.get("part_id") is None or row["part_id"] in part_ids)
+            and (row.get("effective_from") or proposed) <= proposed <= (row.get("effective_until") or proposed)]
 
 
-def _limit(snapshot: dict, part_ids: set[int], kind: str) -> int | None:
-    values = [int(row["value"]) for row in _applicable(snapshot, part_ids, kind)]
+def _limit(snapshot: dict, part_ids: set[int], kind: str, effective: date) -> int | None:
+    values = [int(row["value"]) for row in _applicable(snapshot, part_ids, kind, effective)]
     if any(value < 0 for value in values):
         raise ValueError(f"Invalid {kind} constraint")
     return min(values) if values else None
@@ -179,7 +189,7 @@ def find_conflicts(
     def add(rule_id: str, severity: str, message: str, recommendation: str) -> None:
         conflicts.append({"rule_id": rule_id, "severity": severity, "message": message, "recommendation": recommendation})
 
-    for row in _applicable(snapshot, part_ids, "blackout_window"):
+    for row in _applicable(snapshot, part_ids, "blackout_window", effective):
         start, end = map(date.fromisoformat, row["value"].split(":"))
         if start <= effective <= end:
             add("DATE_BLACKOUT", "high", f"Effective date falls in {row['name']}.",
@@ -248,7 +258,7 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
     suppliers = {row["supplier_code"]: row for row in snapshot["suppliers"]}
     primary = suppliers.get(new["supplier_code"])
     reliability = primary["on_time_rate"] * 100 if primary else 50
-    allowed = _limit(snapshot, {new["id"]}, "max_expedite_days") or 0
+    allowed = _limit(snapshot, {new["id"]}, "max_expedite_days", effective) or 0
     expedited = [(max(0, day - allowed) if day > effectivity else day, quantity) for day, quantity in new_pos]
     retained_orders = [(day, quantity) for day, quantity in old_pos if day < effectivity]
     excluded = {row["supplier_code"] for row in snapshot["restrictions"] if row["part_number"] == new_number}
@@ -260,7 +270,7 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
         key=lambda row: (row["lead_time_days"], -row["on_time_rate"], row["supplier_code"]),
     )
     alternate = alternatives[0] if alternatives else None
-    capacity = _limit(snapshot, {new["id"]}, "weekly_capacity")
+    capacity = _limit(snapshot, {new["id"]}, "weekly_capacity", effective)
     alternate_quantity = min(base["new_shortage"], capacity) if capacity is not None else base["new_shortage"]
     alternate_order = [(alternate["lead_time_days"], alternate_quantity)] if alternate and alternate_quantity else []
     stock_feasibility = 85 if base["old_balance"] > 0 and effectivity < horizon * 7 else 0

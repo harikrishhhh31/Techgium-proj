@@ -4,7 +4,9 @@ import re
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator, model_validator
+
+from pydantic_core import PydanticCustomError
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
@@ -27,19 +29,34 @@ class Row(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class BomRow(Row):
+class PartMasterRow(Row):
+    part_number: Name
+    name: Name
+
+
+class PartReferencedRow(Row):
+    @field_validator("part_number", "parent_part", "component_part", check_fields=False)
+    @classmethod
+    def existing_part(cls, value: str, info: ValidationInfo) -> str:
+        if info.context is not None and value not in info.context["parts"]:
+            raise PydanticCustomError("unknown_part", "Part number does not exist in the part master")
+        return value
+
+
+class BomRow(PartReferencedRow):
     parent_part: Name
     component_part: Name
     quantity: Positive
 
-    @model_validator(mode="after")
-    def check_parts(self):
-        if self.component_part == self.parent_part:
+    @field_validator("component_part")
+    @classmethod
+    def distinct_component(cls, value: str, info: ValidationInfo) -> str:
+        if value == info.data.get("parent_part"):
             raise ValueError("A part cannot contain itself")
-        return self
+        return value
 
 
-class InventoryRow(Row):
+class InventoryRow(PartReferencedRow):
     part_number: Name
     location: Name
     on_hand: NonNegative
@@ -47,7 +64,7 @@ class InventoryRow(Row):
     safety_stock: NonNegative
 
 
-class PORow(Row):
+class PORow(PartReferencedRow):
     po_number: Name
     schedule_line: Annotated[int, Field(gt=0)]
     part_number: Name
@@ -58,16 +75,31 @@ class PORow(Row):
     received_quantity: NonNegative
     status: Literal["open", "closed", "cancelled"]
 
-    @model_validator(mode="after")
-    def check_schedule(self):
-        if self.due_date < self.order_date:
+    @field_validator("supplier_code")
+    @classmethod
+    def existing_supplier(cls, value: str, info: ValidationInfo) -> str:
+        if info.context is not None and value not in info.context["suppliers"]:
+            raise ValueError("Supplier must be in the supplier upload")
+        return value
+
+    @field_validator("due_date")
+    @classmethod
+    def check_delivery(cls, value: date, info: ValidationInfo) -> date:
+        order_date = info.data.get("order_date")
+        if order_date is not None and value < order_date:
             raise ValueError("Due date cannot precede order date")
-        if self.received_quantity > self.quantity:
+        return value
+
+    @field_validator("received_quantity")
+    @classmethod
+    def check_received(cls, value: float, info: ValidationInfo) -> float:
+        quantity = info.data.get("quantity")
+        if quantity is not None and value > quantity:
             raise ValueError("Received quantity cannot exceed quantity ordered")
-        return self
+        return value
 
 
-class DemandRow(Row):
+class DemandRow(PartReferencedRow):
     part_number: Name
     period_start: IsoDate
     quantity: NonNegative
@@ -80,7 +112,7 @@ class SupplierRow(Row):
     on_time_rate: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
-class PriceRow(Row):
+class PriceRow(PartReferencedRow):
     part_number: Name
     unit_price: NonNegative
 
@@ -90,9 +122,15 @@ class ConstraintInput(Row):
     constraint_type: Literal["blackout_window", "min_validation_days", "max_expedite_days", "weekly_capacity"]
     value: Name
     part_number: Name | None = None
+    active: bool = True
+    reason: Notes | None = None
+    effective_from: IsoDate | None = None
+    effective_until: IsoDate | None = None
 
     @model_validator(mode="after")
     def check_value(self):
+        if self.effective_from and self.effective_until and self.effective_from > self.effective_until:
+            raise ValueError("Effective end date cannot precede the start date")
         if self.constraint_type == "blackout_window":
             dates = self.value.split(":")
             if len(dates) != 2 or iso_date(dates[0]) > iso_date(dates[1]):
@@ -115,6 +153,39 @@ class ReportInput(Row):
     cost_questions: Notes | None = None
     stock_dumping_questions: Notes | None = None
     summary: Notes | None = None
+    risk_level: Literal["low", "medium", "high", "critical"] | None = None
+    mitigation: Notes | None = None
+    delivery_observations: Notes | None = None
+    expedite_requirements: Notes | None = None
+    material_cost_notes: Notes | None = None
+    po_cancellation_notes: Notes | None = None
+    po_deferral_notes: Notes | None = None
+    disposal_requirements: Notes | None = None
+    alternative_uses: Notes | None = None
+    additional_remarks: Notes | None = None
+
+    bom_observations: Notes | None = None
+    po_observations: Notes | None = None
+    demand_observations: Notes | None = None
+    constraint_observations: Notes | None = None
+    supplier_feedback: Notes | None = None
+    alternate_suppliers: Notes | None = None
+    supplier_commitments: Notes | None = None
+    existing_stock_use: Notes | None = None
+    rework_options: Notes | None = None
+    supplier_returns: Notes | None = None
+    identified_risks: Notes | None = None
+    operational_actions: Notes | None = None
+    recommendations: Notes | None = None
+
+
+class ReportDraftInput(ReportInput):
+    version: Annotated[int, Field(ge=0)] | None = None
+
+
+class ReportSubmission(Row):
+    version: Annotated[int, Field(gt=0)] | None = None
+    run_id: Annotated[int, Field(gt=0)] | None = None
 
 
 class ReadinessInput(Row):

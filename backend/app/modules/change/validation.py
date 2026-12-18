@@ -38,6 +38,11 @@ def validate_fields(fields: ECRFields, *, db: Session) -> list[dict[str, str]]:
     today = date.today()
     lead_time = 0
     for constraint in resource_api.get_constraints(db=db):
+        proposed = effective_date.isoformat()
+        if (constraint.get("effective_from") or proposed) > proposed or (
+            constraint.get("effective_until") or proposed
+        ) < proposed:
+            continue
         if constraint.get("part_id") is not None and constraint["part_id"] not in part_ids:
             continue
         kind = constraint["constraint_type"]

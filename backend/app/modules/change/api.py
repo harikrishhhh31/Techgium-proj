@@ -43,6 +43,28 @@ def list_requests(db: Db, actor: Actor):
     return list_ecrs(db=db, requester_subject=actor["sub"])
 
 
+@router.get(
+    "/resource-queue",
+    summary="List submitted ECR revisions for Resource Planning",
+    dependencies=[Depends(require_role("resource_manager"))],
+)
+def resource_queue(db: Db):
+    return [
+        {**get_revision(ecr["id"], ecr["revision"], db=db)["fields"],
+         **{key: ecr[key] for key in ("id", "status", "revision", "updated_at")}}
+        for ecr in list_ecrs(db=db) if ecr["revision"]
+    ]
+
+
+@router.get(
+    "/{ecr_id}/revisions/{revision}/resource-view",
+    summary="Read a submitted revision for Resource Planning",
+    dependencies=[Depends(require_role("resource_manager"))],
+)
+def resource_revision(ecr_id: int, revision: int, db: Db):
+    return get_revision(ecr_id, revision, db=db)
+
+
 @router.get("/{ecr_id}", summary="Read your engineering change request", dependencies=[requester_role])
 def read(ecr_id: int, db: Db, actor: Actor):
     return workflow.requester_ecr(ecr_id, db=db, actor=actor)

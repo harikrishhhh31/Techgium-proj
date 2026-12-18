@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.modules.auth.api import require_app_access
+from app.modules.auth.api import get_current_user, require_app_access
+from app.modules.audit.api import log_event
 from app.modules.change import api as change_api
 from app.modules.resource import api as resource_api
 
@@ -38,6 +39,7 @@ def _read(db: Session, run: AnalysisRun) -> dict:
         **run.result,
         "run_id": run.id, "ecr_id": run.ecr_id, "revision": run.revision,
         "snapshot_id": run.snapshot_id, "horizon_weeks": run.horizon_weeks, "seed": run.seed, "as_of": run.as_of,
+        "created_at": run.created_at.replace(tzinfo=run.created_at.tzinfo or timezone.utc).isoformat(),
         "scenarios": [item.data for item in scenarios], "conflicts": [item.data for item in conflicts],
     }
 
@@ -50,6 +52,13 @@ def get_verified_numbers(run_id: int, *, db: Session) -> dict:
     return _read(db, run)
 
 
+def get_resource_snapshot(run_id: int, *, db: Session) -> dict:
+    run = db.get(AnalysisRun, run_id)
+    if run is None:
+        raise HTTPException(404, "Analysis run not found")
+    return run.snapshot["resource"]
+
+
 def get_latest_run(ecr_id: int, revision: int, *, db: Session) -> dict | None:
     run = db.scalar(select(AnalysisRun).where(
         AnalysisRun.ecr_id == ecr_id, AnalysisRun.revision == revision,
@@ -59,7 +68,7 @@ def get_latest_run(ecr_id: int, revision: int, *, db: Session) -> dict | None:
 
 def run_impact_analysis(
     ecr_id: int, revision: int, *, db: Session, horizon_weeks: int = 26,
-    seed: int = 0, as_of: date | None = None,
+    seed: int = 0, as_of: date | None = None, actor: str | None = None,
 ) -> dict:
     options = RunOptions(horizon_weeks=horizon_weeks, seed=seed, as_of=as_of)
     start = options.as_of or date.today()
@@ -111,6 +120,8 @@ def run_impact_analysis(
             "new_shortage_probability": result["new_shortage_probability"],
             "recommended_scenario": result["recommended_scenario"], "conflicts": conflicts,
         }, db=db)
+        if actor:
+            log_event(actor, "analysis.completed", f"ecr:{ecr_id}", {"revision": revision, "run_id": run.id}, db=db)
         response = _read(db, run)
         db.commit()
         return response
@@ -135,8 +146,8 @@ def pending(db: Db):
     summary="Calculate and store impact for an ECR revision",
     status_code=201,
 )
-def run(ecr_id: int, revision: int, options: RunOptions, db: Db):
-    return run_impact_analysis(ecr_id, revision, db=db, **options.model_dump())
+def run(ecr_id: int, revision: int, options: RunOptions, db: Db, actor: Annotated[dict, Depends(get_current_user)]):
+    return run_impact_analysis(ecr_id, revision, db=db, actor=actor["sub"], **options.model_dump())
 
 
 @router.get("/runs/{run_id}", summary="Read a stored analysis run and its verified results")

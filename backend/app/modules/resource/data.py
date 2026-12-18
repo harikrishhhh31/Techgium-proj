@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.modules.audit import api as audit_api
 from . import models, schemas
 
 TEMPLATES = {
+    "part-master": (schemas.PartMasterRow, Part, ("part_number",)),
     "bom": (schemas.BomRow, models.BomItem, ("parent_part", "component_part")),
     "inventory": (schemas.InventoryRow, models.InventoryBalance, ("part_number", "location")),
     "po": (schemas.PORow, models.POScheduleLine, ("po_number", "schedule_line")),
@@ -37,7 +38,7 @@ def _key(values) -> str:
 
 def _master_data(part: Part) -> dict:
     return {
-        "id": part.id, "part_number": part.part_number, "name": part.name,
+        "id": part.id, "part_number": part.part_number, "name": part.name, "category": part.category,
         "lead_time_days": part.lead_time_days_default,
         "supplier_code": part.supplier.code if part.supplier else None,
     }
@@ -94,10 +95,10 @@ def list_suppliers(*, db: Session | None = None) -> list[dict]:
     return sorted(_rows(models.ResourceSupplier, db), key=lambda row: row["supplier_code"])
 
 
-def get_constraints(*, db: Session | None = None) -> list[dict]:
+def get_constraints(*, db: Session | None = None, include_inactive: bool = False) -> list[dict]:
     if db is None:
         with SessionLocal() as session:
-            return get_constraints(db=session)
+            return get_constraints(db=session, include_inactive=include_inactive)
     current = _rows(models.ConstraintRule, db)
     overrides = {(row["constraint_type"], row["part_id"]) for row in current}
     legacy = [
@@ -105,7 +106,16 @@ def get_constraints(*, db: Session | None = None) -> list[dict]:
         for row in db.scalars(select(DepartmentConstraint).order_by(DepartmentConstraint.id))
         if (row.constraint_type, row.part_id) not in overrides
     ]
-    return current + legacy
+    return [row for row in current if include_inactive or row.get("active", True)] + legacy
+
+
+def dataset_counts(*, db: Session) -> dict[str, int]:
+    return {kind: db.scalar(select(func.count()).select_from(model)) or 0
+            for kind, (_, model, _) in TEMPLATES.items()}
+
+
+def list_restrictions(*, db: Session) -> list[dict]:
+    return _rows(models.SupplierRestriction, db)
 
 
 def list_open_pos(*, db: Session) -> list[dict]:
@@ -138,6 +148,7 @@ def get_snapshot(*, db: Session) -> dict:
         "bom": _rows(models.BomItem, db),
         "inventory": _rows(models.InventoryBalance, db),
         "open_pos": list_open_pos(db=db),
+        "purchase_orders": list_dataset("po", db=db),
         "demand": _rows(models.DemandPeriod, db),
         "suppliers": list_suppliers(db=db),
         "restrictions": _rows(models.SupplierRestriction, db),
@@ -150,49 +161,83 @@ def _issue(row: int, field: str, message: str) -> dict:
     return {"row": row, "field": field, "message": message}
 
 
-def _read_csv(content: bytes, spec, keys: tuple[str, ...], db: Session) -> list[dict]:
+def _column_mapping(required: list[str], header: list[str], mapping: str | None) -> dict[str, str]:
+    def invalid(message: str):
+        return HTTPException(422, {"errors": [_issue(1, "header", message)]})
+
+    if mapping is None:
+        if set(header) != set(required) or len(header) != len(required):
+            raise invalid(f"Expected columns: {', '.join(required)}")
+        return {field: field for field in required}
+    if len(set(header)) != len(header) or any(not name.strip() for name in header):
+        raise invalid("CSV column names must be unique and non-empty")
+    try:
+        selected = json.loads(mapping)
+    except (ValueError, RecursionError):
+        raise invalid("Invalid column mapping JSON")
+    if not isinstance(selected, dict) or set(selected) != set(required):
+        raise invalid(f"Map every required field: {', '.join(required)}")
+    if any(not isinstance(name, str) or name not in header for name in selected.values()):
+        raise invalid("Select an existing CSV column for each required field")
+    if len(set(selected.values())) != len(required):
+        raise invalid("Select a different CSV column for each required field")
+    for field, source in selected.items():
+        if source in required and source != field:
+            raise HTTPException(422, {"errors": [
+                _issue(1, source, f"Column '{source}' belongs to '{source}' and cannot be mapped to '{field}'")
+            ]})
+    return selected
+
+
+def _read_csv(content: bytes, spec, keys: tuple[str, ...], db: Session, mapping: str | None) -> list[dict]:
     errors = []
     records = []
     seen = set()
     headers = {}
-    parts = set(db.scalars(select(Part.part_number)))
-    suppliers = {row["supplier_code"] for row in list_suppliers(db=db)} if spec is schemas.PORow else set()
+    context = {}
+    if issubclass(spec, schemas.PartReferencedRow):
+        context["parts"] = set(db.scalars(select(Part.part_number)))
+    if spec is schemas.PORow:
+        context["suppliers"] = {row["supplier_code"] for row in list_suppliers(db=db)}
     reader = None
     try:
-        reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
-        required = list(spec.model_fields)
-        header = reader.fieldnames or []
-        if set(header) != set(required) or len(header) != len(required):
-            raise HTTPException(422, {"errors": [
-                _issue(1, "header", f"Expected columns: {', '.join(required)}")
-            ]})
+        reader = csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+        header = next(reader, [])
+        columns = _column_mapping(list(spec.model_fields), header, mapping)
+        positions = {field: header.index(source) for field, source in columns.items()}
         while True:
             row_no = reader.line_num + 1
-            raw = next(reader, None)
-            if raw is None:
+            cells = next(reader, None)
+            if cells is None:
                 break
-            if None in raw or any(value is None for value in raw.values()):
+            if not cells:
+                continue
+            if len(cells) != len(header):
                 errors.append(_issue(row_no, "row", "Column count does not match the header"))
                 continue
+            raw = {field: cells[position] for field, position in positions.items()}
             try:
-                row = spec.model_validate(raw).model_dump(mode="json")
+                row = spec.model_validate(raw, context=context).model_dump(mode="json")
             except ValidationError as exc:
-                errors.extend(_issue(row_no, ".".join(map(str, item["loc"])) or "row", item["msg"])
-                              for item in exc.errors(include_input=False, include_url=False))
+                for item in exc.errors(include_input=False, include_url=False):
+                    field = item["loc"][0]
+                    issue = _issue(row_no, columns[field], item["msg"].removeprefix("Value error, "))
+                    issue["value"] = raw[field]
+                    if item["type"] == "unknown_part":
+                        issue["code"] = "unknown_part"
+                        issue["expected"] = "Existing part number"
+                    errors.append(issue)
                 continue
             natural_key = tuple(row[key] for key in keys)
             if natural_key in seen:
-                errors.append(_issue(row_no, ",".join(keys), "Duplicate key in file"))
+                errors.append(_issue(row_no, ",".join(columns[key] for key in keys), "Duplicate key in file"))
             seen.add(natural_key)
-            for field in ("part_number", "parent_part", "component_part"):
-                if field in row and row[field] not in parts:
-                    errors.append(_issue(row_no, field, "Part number does not exist in the part master"))
             if spec is schemas.PORow:
-                if row["supplier_code"] not in suppliers:
-                    errors.append(_issue(row_no, "supplier_code", "Supplier must be in the supplier upload"))
-                po_header = tuple(row[key] for key in PO_HEADER)
-                if headers.setdefault(row["po_number"], po_header) != po_header:
-                    errors.append(_issue(row_no, "po_number", "PO header fields differ between schedule lines"))
+                original = headers.setdefault(row["po_number"], {field: row[field] for field in PO_HEADER})
+                for field in PO_HEADER:
+                    if original[field] != row[field]:
+                        errors.append({**_issue(row_no, columns[field], "PO header fields differ between schedule lines"),
+                                       "value": raw[field]})
             records.append(row)
     except (UnicodeDecodeError, csv.Error) as exc:
         errors.append(_issue(reader.line_num if reader else 1, "row", "Invalid UTF-8 CSV"))
@@ -214,28 +259,82 @@ def _save_row(db: Session, model, keys, data: dict, source: str, uploaded_at: da
         row.uploaded_at = uploaded_at
 
 
-def ingest_csv(kind: str, content: bytes, source: str, actor: str, *, db: Session) -> dict:
+def _validated_rows(kind: str, content: bytes, *, db: Session, mapping: str | None = None) -> list[dict]:
     if kind not in TEMPLATES:
         raise HTTPException(404, "Unknown CSV type")
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "CSV is larger than 5 MiB")
-    spec, model, keys = TEMPLATES[kind]
-    records = _read_csv(content, spec, keys, db)
+    spec, _, keys = TEMPLATES[kind]
+    return _read_csv(content, spec, keys, db, mapping)
+
+
+def preview_csv(kind: str, content: bytes, source: str, actor: str, *, db: Session, mapping: str | None = None) -> dict:
+    try:
+        records = _validated_rows(kind, content, db=db, mapping=mapping)
+    except HTTPException as exc:
+        details = exc.detail if isinstance(exc.detail, dict) else {"message": exc.detail}
+        audit_api.log_event(actor, "resource.validation_failed", f"resource:{kind}", {
+            "source_name": source[:255], "issue_count": len(details.get("errors", [])),
+            "message": details.get("message", "CSV validation failed"),
+        }, db=db)
+        db.commit()
+        raise
+    audit_api.log_event(actor, "resource.validated", f"resource:{kind}", {
+        "source_name": source[:255], "row_count": len(records),
+    }, db=db)
+    db.commit()
+    return {"row_count": len(records), "preview": records[:50]}
+
+
+def list_dataset(kind: str, *, db: Session) -> list[dict]:
+    if kind not in TEMPLATES:
+        raise HTTPException(404, "Unknown CSV type")
+    if kind == "part-master":
+        parts = db.execute(select(Part.id, Part.part_number, Part.name).order_by(Part.part_number))
+        return [dict(row) for row in parts.mappings()]
+    rows = _rows(TEMPLATES[kind][1], db)
+    if kind != "po":
+        return rows
+    headers = {row["po_number"]: row for row in _rows(models.ResourcePurchaseOrder, db)}
+    return [{**headers[line["po_number"]], **line,
+             "open_quantity": line["quantity"] - line["received_quantity"]}
+            for line in rows if line["po_number"] in headers]
+
+
+def _import_parts(records: list[dict], db: Session) -> None:
+    for start in range(0, len(records), 500):
+        batch = records[start:start + 500]
+        numbers = [row["part_number"] for row in batch]
+        existing = {part.part_number: part for part in db.scalars(select(Part).where(Part.part_number.in_(numbers)))}
+        for row in batch:
+            part = existing.get(row["part_number"])
+            if part is None:
+                db.add(Part(**row))
+            else:
+                part.name = row["name"]
+
+
+def ingest_csv(kind: str, content: bytes, source: str, actor: str, *, db: Session, mapping: str | None = None) -> dict:
+    records = _validated_rows(kind, content, db=db, mapping=mapping)
+    _, model, keys = TEMPLATES[kind]
     received_at = datetime.now(timezone.utc)
     source = source.strip()[:255] or f"{kind}.csv"
     seen_orders = set()
     try:
-        for row in records:
-            if kind == "po":
-                po_number = row["po_number"]
-                if po_number not in seen_orders:
-                    _save_row(db, models.ResourcePurchaseOrder, (po_number,),
-                              {field: row[field] for field in PO_HEADER}, source, received_at)
-                    seen_orders.add(po_number)
-                data = {field: row[field] for field in PO_LINE}
-            else:
-                data = row
-            _save_row(db, model, (row[key] for key in keys), data, source, received_at)
+        if kind == "part-master":
+            _import_parts(records, db)
+        else:
+            for row in records:
+                if kind == "po":
+                    po_number = row["po_number"]
+                    if po_number not in seen_orders:
+                        _save_row(db, models.ResourcePurchaseOrder, (po_number,),
+                                  {field: row[field] for field in PO_HEADER}, source, received_at)
+                        seen_orders.add(po_number)
+                    data = {field: row[field] for field in PO_LINE}
+                else:
+                    data = row
+                _save_row(db, model, (row[key] for key in keys), data, source, received_at)
         receipt = {"source_name": source, "uploaded_at": received_at.isoformat(), "row_count": len(records)}
         audit_api.log_event(actor, "resource.uploaded", f"resource:{kind}", receipt, db=db)
         db.commit()
@@ -252,9 +351,13 @@ def save_constraint(payload: schemas.ConstraintInput, actor: str, *, db: Session
     part = db.scalar(select(Part).where(Part.part_number == payload.part_number)) if payload.part_number else None
     if payload.part_number and part is None:
         raise HTTPException(422, "Part number does not exist")
-    data = {**payload.model_dump(), "part_id": part.id if part else None}
-    _save_row(db, models.ConstraintRule, (payload.constraint_type, payload.name, data["part_id"]),
+    data = {**payload.model_dump(mode="json"), "part_id": part.id if part else None}
+    keys = (payload.constraint_type, payload.name, data["part_id"])
+    existing = db.get(models.ConstraintRule, _key(keys))
+    _save_row(db, models.ConstraintRule, keys,
               data, f"user:{actor}"[:255], datetime.now(timezone.utc))
+    audit_api.log_event(actor, "resource.constraint_updated" if existing else "resource.constraint_created",
+                        f"constraint:{payload.name}", data, db=db)
     db.commit()
     return data
 

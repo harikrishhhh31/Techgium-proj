@@ -5,11 +5,6 @@ from pathlib import Path
 
 import pytest
 
-# Use isolated test DB
-TEST_DB = Path(__file__).resolve().parent / 'test_techgium.db'
-if TEST_DB.exists():
-    TEST_DB.unlink()
-os.environ['DATABASE_URL'] = f'sqlite:///{TEST_DB.as_posix()}'
 os.environ['OPENAI_API_KEY'] = ''  # force deterministic fallback
 os.environ.setdefault('AUTH_SESSION_JWT_SECRET', 'test-secret-0123456789abcdef0123456789abcdef')
 os.environ.setdefault('AUTH_PUBLIC_ORIGIN', 'https://app.test')
@@ -101,6 +96,9 @@ class _AuthedClient:
 
 def authenticated_client(role):
     email = ROLE_EMAIL[role]
+    # Each test signs in independently. Auth-module tests exercise the rate limit itself.
+    with SessionLocal.begin() as db:
+        db.execute(delete(LoginThrottle))
     with TestClient(app, base_url='https://auth.app.test', follow_redirects=False) as login_client:
         resp = login_client.post('/api/auth/v1/login', data={'email': email, 'password': PASSWORD})
         assert resp.status_code == 200, resp.text
@@ -340,18 +338,12 @@ def test_modular_ecr_workflow(tmp_path, monkeypatch):
     from sqlalchemy.orm import sessionmaker
 
     from app.db.session import Base, get_db
-    from app.models.models import Part
     from app.modules.audit.api import query_audit_log
     from app.modules.auth.api import get_current_user
 
     engine = create_engine(f"sqlite:///{tmp_path / 'workflow.db'}")
     factory = sessionmaker(bind=engine)
     Base.metadata.create_all(engine)
-    with factory.begin() as db:
-        db.add_all([
-            Part(id=1, part_number="OLD", name="Old"), Part(id=2, part_number="NEW", name="New"),
-            Part(id=3, part_number="ASM", name="Assembly"),
-        ])
 
     def get_test_db():
         with factory() as db:
@@ -365,6 +357,20 @@ def test_modular_ecr_workflow(tmp_path, monkeypatch):
     effective = as_of + timedelta(days=28)
 
     with TestClient(app) as workflow:
+        parts_url = "/api/resource-planning/uploads/part-master"
+        parts_file = {"file": ("parts.csv", "SKU,Description\nOLD,Old\nNEW,New\nASM,Assembly\n")}
+        mapping = {"mapping": '{"part_number":"SKU","name":"Description"}'}
+        for role in ("change_manager", "planner"):
+            actor.update(roles=[role])
+            for endpoint in (parts_url, parts_url + "/validate"):
+                assert workflow.post(endpoint, files=parts_file, data=mapping).status_code == 403
+        actor.update(sub="resource", roles=["resource_manager"])
+        assert workflow.get("/api/resource-planning/templates").json()["part-master"] == ["part_number", "name"]
+        assert workflow.post(parts_url + "/validate", files=parts_file, data=mapping).json()["row_count"] == 3
+        assert workflow.get("/api/resource-planning/datasets/part-master").json() == []
+        assert workflow.post(parts_url, files=parts_file, data=mapping).status_code == 201
+        assert workflow.get("/api/resource-planning/datasets").json()["part-master"] == 3
+        actor.update(sub="requester", roles=["change_manager"])
         created = workflow.post("/api/change-control/ecrs", json={
             "title": "Replace component", "reason": "Correct defect", "change_type": "replacement",
             "old_part_id": 1, "new_part_id": 2, "proposed_effective_date": str(effective),
@@ -375,25 +381,70 @@ def test_modular_ecr_workflow(tmp_path, monkeypatch):
         change = f"/api/change-control/ecrs/{ecr_id}"
         assert workflow.post(f"{change}/submit").json()["revision"] == 1
         assert workflow.get("/api/analysis/pending-submissions").json()[0]["ecr_id"] == ecr_id
+        assert workflow.get("/api/change-control/ecrs/resource-queue").status_code == 403
 
         actor.update(sub="resource", roles=["resource_manager"])
+        assert workflow.get("/api/change-control/ecrs/resource-queue").json()[0]["title"] == "Replace component"
+        assert workflow.get("/api/resource-planning/readiness?old_part_id=1&new_part_id=2").json()["can_mark_ready"] is False
+        bom_url = "/api/resource-planning/uploads/bom"
+        bom_header = "parent_part_number,component_part_number,bom_revision,quantity_per_assembly,unit_of_measure\n"
+        mapped_file = {"file": ("engineering.csv", bom_header + "ASM,OLD,R1,2,ea\n", "text/csv")}
+        mapping = {"mapping": '{"parent_part":"parent_part_number","component_part":"component_part_number",'
+                              '"quantity":"quantity_per_assembly"}'}
+        preview = workflow.post(f"{bom_url}/validate", files=mapped_file, data=mapping)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["preview"] == [{"parent_part": "ASM", "component_part": "OLD", "quantity": 2}]
+        assert workflow.get("/api/resource-planning/datasets/bom").json() == []
+        assert workflow.post(bom_url, files=mapped_file, data=mapping).status_code == 201
+        invalid_file = {"file": ("engineering.csv", bom_header + "ASM,OLD,R1,4,ea\nASM,NEW,R2,many,ea\n")}
+        for url in (f"{bom_url}/validate", bom_url):
+            rejected = workflow.post(url, files=invalid_file, data=mapping)
+            assert rejected.status_code == 422
+            issue, = rejected.json()["detail"]["errors"]
+            assert (issue["row"], issue["field"], issue["value"]) == (3, "quantity_per_assembly", "many")
+        bom, = workflow.get("/api/resource-planning/datasets/bom").json()
+        assert bom["quantity"] == 2
         files = {
             "bom": "parent_part,component_part,quantity\nASM,OLD,1\n",
             "inventory": "part_number,location,on_hand,reserved,safety_stock\nOLD,A,10,0,0\nNEW,A,2,0,0\n",
             "demand": f"part_number,period_start,quantity\nOLD,{as_of},4\nNEW,{effective},5\n",
             "price": "part_number,unit_price\nOLD,10\nNEW,12\n",
         }
+        preview_url = "/api/resource-planning/uploads/inventory/validate"
+        validated = workflow.post(preview_url, files={"file": ("inventory.csv", files["inventory"], "text/csv")})
+        assert validated.status_code == 200
+        assert validated.json()["row_count"] == 2
+        assert workflow.get("/api/resource-planning/datasets/inventory").json() == []
         for kind, content in files.items():
             response = workflow.post(f"/api/resource-planning/uploads/{kind}",
                                      files={"file": (f"{kind}.csv", content, "text/csv")})
             assert response.status_code == 201, response.text
+        bad_csv = files["inventory"].replace("NEW,A,2", "UNKNOWN,A,22")
+        rejected = workflow.post(preview_url, files={"file": ("invalid.csv", bad_csv, "text/csv")})
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["errors"][0]["value"] == "UNKNOWN"
+        rejected_import = workflow.post("/api/resource-planning/uploads/inventory",
+                                        files={"file": ("invalid.csv", bad_csv, "text/csv")})
+        assert rejected_import.status_code == 422
+        loaded = workflow.get("/api/resource-planning/datasets/inventory").json()
+        assert {row["part_number"]: row["on_hand"] for row in loaded} == {"OLD": 10, "NEW": 2}
+        assert workflow.get("/api/resource-planning/readiness?old_part_id=1&new_part_id=2").json()["can_mark_ready"] is True
+        constraint = {"name": "Expedite test", "constraint_type": "max_expedite_days",
+                      "value": "3", "active": False, "reason": "Supplier freeze"}
+        assert workflow.put("/api/resource-planning/constraints", json=constraint).status_code == 200
+        assert workflow.get("/api/resource-planning/constraints/manage").json()[0]["active"] is False
+        assert workflow.get("/api/resource-planning/constraints").json() == []
         resource = f"/api/resource-planning/ecrs/{ecr_id}/revisions/1"
         response = workflow.put(f"{resource}/report", json={
             "stock_exposure": "Old stock on hand", "shortage_risk": "New stock is limited",
             "lead_time_check": "Supplier lead time reviewed", "summary": "Compare use of old stock",
+            "risk_level": "high", "mitigation": "Review expedite options",
         })
         assert response.json()["status"] == "draft"
-        assert workflow.post(f"{resource}/report/submit").json()["status"] == "submitted"
+        assert workflow.get(f"{resource}/report").json()["mitigation"] == "Review expedite options"
+        assert workflow.get("/api/resource-planning/reports").json()[0]["risk_level"] == "high"
+        assert workflow.post(f"{resource}/report/submit").status_code == 409
+        assert workflow.get(f"{change}/revisions/1/resource-view").json()["fields"]["title"] == "Replace component"
         assert workflow.post(f"{resource}/ready", json={"old_part_id": 1, "new_part_id": 2}).json()["ready_for_analysis"]
         response = workflow.post(f"/api/analysis/ecrs/{ecr_id}/revisions/1/runs",
                                  json={"as_of": str(as_of), "seed": 12})
@@ -404,8 +455,32 @@ def test_modular_ecr_workflow(tmp_path, monkeypatch):
         rerun = workflow.post(f"/api/analysis/ecrs/{ecr_id}/revisions/1/runs",
                               json={"as_of": str(as_of), "seed": 12})
         assert rerun.json() == run
+        assessment = workflow.get(f"{resource}/assessment").json()
+        assert assessment["analysis"]["run_id"] == run["run_id"]
+        assert {row["part_number"] for row in assessment["inventory"]} == {"OLD", "NEW"}
+        draft = workflow.get(f"{resource}/report").json()
+        assert workflow.put(f"{resource}/report", json={"version": 0, "summary": "Stale edit"}).status_code == 409
+        submitted = workflow.post(f"{resource}/report/submit", json={
+            "version": draft["version"], "run_id": run["run_id"],
+        }).json()
+        assert submitted["status"] == "submitted" and submitted["submitted_by"] == "resource"
+        assert submitted["analysis_reference"]["snapshot_id"] == run["snapshot_id"]
+        assert workflow.post(f"{resource}/report/submit").status_code == 409
+        assert workflow.put(f"{resource}/report", json={"summary": "Overwrite"}).status_code == 409
+        assert workflow.post("/api/resource-planning/uploads/inventory", files={
+            "file": ("stock.csv", files["inventory"].replace("OLD,A,10", "OLD,A,100")),
+        }).status_code == 201
+        updated_run = workflow.post(f"/api/analysis/ecrs/{ecr_id}/revisions/1/runs",
+                                    json={"as_of": str(as_of), "seed": 12}).json()
+        assert updated_run["run_id"] != run["run_id"]
+        assert workflow.get(f"{resource}/assessment").json() == assessment
+        assert workflow.get(f"/api/planner/ecrs/{ecr_id}/review").json()["analysis"]["run_id"] == run["run_id"]
+
+        actions = {event["action"] for event in workflow.get("/api/resource-planning/activity").json()}
+        assert {"resource.validated", "resource.validation_failed", "resource.upload_failed", "analysis.completed"} <= actions
 
         actor.update(sub="planner", roles=["planner"])
+        assert workflow.get("/api/resource-planning/activity").status_code == 403
         assert workflow.get("/api/planner/inbox").json()[0]["ecr_id"] == ecr_id
         review = f"/api/planner/ecrs/{ecr_id}/review"
         assert workflow.get(review).json()["resource_report"]["status"] == "submitted"
@@ -420,7 +495,7 @@ def test_modular_ecr_workflow(tmp_path, monkeypatch):
 
         actor.update(sub="requester", roles=["change_manager"])
         projection = workflow.get(f"{change}/review").json()
-        assert projection["impact_summary"]["run_id"] == run["run_id"]
+        assert projection["impact_summary"]["run_id"] == updated_run["run_id"]
         assert projection["planner_decision"]["conditions"] == ["Confirm substitute fit"]
         assert workflow.get(change).json()["status"] == "approved_with_conditions"
 
@@ -428,4 +503,66 @@ def test_modular_ecr_workflow(tmp_path, monkeypatch):
         actions = {event["action"] for event in query_audit_log(db=db)}
         assert {"ecr.created", "ecr.submitted", "ecr.status_changed", "resource.uploaded",
                 "planner.decision_recorded"} <= actions
+    engine.dispose()
+
+
+def test_resource_assessment_demo_seeds_open_through_normal_api(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.seed_resource_assessments import seed_resource_assessments
+    from app.core.config import settings
+    from app.db.initialize import initialize_database
+    from app.db.session import get_db
+    from app.modules.auth.api import get_current_user
+    from app.modules.resource import api as resource
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'demo.db'}")
+    initialize_database(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(settings, "ENV", "development")
+    with factory() as db:
+        resource.ingest_csv("part-master", b"part_number,name\nUSER-PART,User part\n", "existing.csv", "user", db=db)
+        seeded = seed_resource_assessments(db)
+        assert seed_resource_assessments(db) == seeded
+        assert resource.list_dataset("part-master", db=db)[-1]["part_number"] == "USER-PART"
+        monkeypatch.setattr(settings, "ENV", "production")
+        assert seed_resource_assessments(db) == []
+
+    def test_db():
+        with factory() as db:
+            yield db
+
+    actor = {"sub": "report-test", "roles": ["resource_manager"]}
+    monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: actor)
+    with TestClient(app) as client:
+        base = "/api/resource-planning"
+        reports = client.get(f"{base}/reports").json()
+        assert len(reports) == 5
+        assert [report["status"] for report in reports].count("submitted") == 3
+        assert [report["status"] for report in reports].count("draft") == 2
+        assessments = []
+        for ecr_id, _title in seeded:
+            assessment = client.get(f"{base}/ecrs/{ecr_id}/revisions/1/assessment").json()
+            report = next(report for report in reports if report["ecr_id"] == ecr_id)
+            assert report["analysis_reference"]["snapshot_id"] == assessment["analysis"]["snapshot_id"]
+            assert assessment["currency"] == "INR"
+            assert len(assessment["parts"]) == 2 and all(assessment["parts"])
+            assert len(assessment["orders"]) >= 2
+            assert all(row["open_quantity"] == row["quantity"] - row["received_quantity"] for row in assessment["orders"])
+            assessments.append(assessment)
+        first, second, third, fourth, fifth = [item["analysis"] for item in assessments]
+        assert first["new_shortage_quantity"] == 0 and first["conflicts"] == []
+        assert second["new_shortage_quantity"] > 0
+        assert any(conflict["rule_id"] == "LEAD_TIME_EXCEEDS_EFFECTIVITY" for conflict in third["conflicts"])
+        assert fourth["exposure"]["old_obsolete_quantity"] > first["exposure"]["old_obsolete_quantity"]
+        assert any(conflict["rule_id"] == "DATE_BLACKOUT" for conflict in fifth["conflicts"])
+        actor.update(roles=["planner"])
+        first_id, second_id = seeded[0][0], seeded[1][0]
+        assert client.get(f"{base}/ecrs/{second_id}/revisions/1/report").status_code == 404
+        assert client.get(f"{base}/ecrs/{second_id}/revisions/1/assessment").status_code == 404
+        assert client.get(f"{base}/ecrs/{first_id}/revisions/1/assessment").status_code == 200
+        assert client.put(f"{base}/ecrs/{second_id}/revisions/1/report", json={"summary": "Denied"}).status_code == 403
+        assert client.get(f"/api/planner/ecrs/{first_id}/review").json()["resource_report"]["status"] == "submitted"
     engine.dispose()
