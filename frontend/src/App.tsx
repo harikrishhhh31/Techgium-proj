@@ -10,6 +10,7 @@ import ECRDetail from './pages/ECRDetail'
 import DecisionLog from './pages/DecisionLog'
 import WorkspaceDashboard, { workspaces } from './pages/WorkspaceDashboard'
 import ResourceWorkspace from './pages/resource/ResourceWorkspace'
+import PlannerWorkspace from './pages/planner/PlannerWorkspace'
 import ResourceManagerDocs from './pages/docs/ResourceManagerDocs'
 
 const docsMode = typeof window !== 'undefined' && (window.location.hostname.startsWith('docs.') || window.location.pathname.startsWith('/docs'))
@@ -75,6 +76,20 @@ function MainApp() {
       <Route path="/ecr/:id" element={<ECRDetail />} />
       <Route path="/decisions" element={<DecisionLog />} />
       <Route path="*" element={<Navigate to="/resource-planning" replace />} />
+    </Routes>
+  }
+
+  if (workspace === 'planner') {
+    return <Routes>
+      <Route path="/" element={<Navigate to="/planner" replace />} />
+      <Route path="/planner/*" element={<PlannerWorkspace subject={subject} />} />
+      <Route path="/dashboard" element={<Dashboard />} />
+      <Route path="/change-control" element={<ChangeControl />} />
+      <Route path="/material-planning" element={<MaterialPlanning />} />
+      <Route path="/resource-planning" element={<ResourcePlanning />} />
+      <Route path="/ecr/:id" element={<ECRDetail />} />
+      <Route path="/decisions" element={<DecisionLog />} />
+      <Route path="*" element={<Navigate to="/planner" replace />} />
     </Routes>
   }
 

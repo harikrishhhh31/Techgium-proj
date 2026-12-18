@@ -2,7 +2,6 @@
 import Inbox from "./Inbox"
 import ChangeReview from "./ChangeReview"
 import MaterialPlanningView from "./MaterialPlanningView"
-import { Icon } from "../resource/ui"
 
 type Screen = "inbox" | "review" | "materials"
 
