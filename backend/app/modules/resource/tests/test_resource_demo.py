@@ -4,6 +4,7 @@ from sqlalchemy.orm import sessionmaker
 
 import seed_resource_demo as demo
 from app.db.initialize import initialize_database
+from app.api.resource_assessment import assessment_context
 from app.modules.auth.models import AuthUser
 from app.modules.auth.seed_local import DEFAULT_DEMO_ACCOUNTS
 from app.modules.resource import api as resource
@@ -31,6 +32,14 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
                 assert users == DEFAULT_DEMO_ACCOUNTS
                 reports = resource.list_reports(db=db)
                 assert len(reports) == 5
+                # Both early PO lines contribute 50 + 25 units in cases 1, 4 and 5.
+                expected = [(275, 0), (-76, 76), (0, 0), (205, 0), (220, 0)]
+                for row, (balance, shortage) in zip(sorted(reports, key=lambda r: r["ecr_id"]), expected):
+                    evidence = assessment_context(row["ecr_id"], row["revision"], db=db,
+                                                  run_id=row["analysis_reference"]["run_id"])
+                    cutover = next(point for point in evidence["dated_balances"]
+                                   if point["date"] == evidence["ecr"]["proposed_effective_date"])
+                    assert (cutover["new_balance"], cutover["new_shortage"]) == (balance, shortage)
                 runs.append({(row["ecr_id"], row["revision"], row["analysis_reference"]["run_id"])
                              for row in reports})
         assert len(runs[0]) == 5
