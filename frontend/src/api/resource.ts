@@ -67,6 +67,7 @@ export type Ecr = {
 }
 export type Assessment = {
   build_requirements?: Row[]
+  dated_balances?: { date: string; old_balance: number; new_balance: number; new_shortage: number; new_buffer_gap: number }[]
   ecr: Ecr; analysis: Analysis | null; parts: (Row | null)[]; part_names: Record<string, string>
   bom: Row[]; inventory: Row[]; orders: Row[]; suppliers: Row[]; restrictions: Row[]; prices: Row[]
   constraints: Constraint[]; part_suppliers: Record<string, string[]>; currency: string | null; has_planning_data: boolean

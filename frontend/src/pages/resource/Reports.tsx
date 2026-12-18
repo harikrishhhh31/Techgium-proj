@@ -222,14 +222,15 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
         ['Overall risk', values.risk_level ? human(values.risk_level) : 'Unassessed'],
       ]} />
     </Panel>
-    <div className="sticky top-0 z-10 bg-slate-100 pb-2">
+    {values.summary && <Panel title="Assessment finding"><p>{values.summary}</p></Panel>}
+    <details className="rounded-md bg-white p-3"><summary className="cursor-pointer font-medium">Explore assessment evidence</summary>
       <nav aria-label="Assessment sections" className="flex flex-wrap items-center gap-1 rounded border bg-white p-1">
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           {assessmentTabs.map(label => <button className={`${button} shrink-0 ${label === tab ? 'bg-brand-100 text-brand-700' : ''}`}
             key={label} type="button" aria-current={label === tab ? 'true' : undefined} onClick={() => setTab(label)}>{label}</button>)}
         </div>
       </nav>
-    </div>
+    </details>
     <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white">
       <div className="border-b border-slate-200 px-4 py-3">
         <h2 className="text-lg font-semibold">{tab}</h2>
@@ -238,7 +239,8 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
         <div className="space-y-4">
           {evidence ? <AssessmentEvidence key={tab} evidence={evidence} tab={tab} /> :
             <Empty>{evidenceError || demo ? 'Planning evidence unavailable.' : 'Loading planning evidence…'}</Empty>}
-          <div className="grid gap-3 lg:grid-cols-2">{sectionFields[tab].map(note)}</div>
+          <details><summary className="cursor-pointer">{readOnly ? 'Read assessment notes' : 'Review or edit assessment notes'}</summary>
+            <div className="grid gap-3 lg:grid-cols-2">{sectionFields[tab].map(note)}</div></details>
         </div>
       </div>
     </section>
