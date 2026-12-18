@@ -221,6 +221,15 @@ function BomTree({ rows }: { rows: Row[] }) {
 }
 
 export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset; overview: Overview; refresh: () => void }) {
+  const purpose: Record<Dataset, string> = {
+    'part-master': 'Identifies the old and replacement parts across planning records.',
+    bom: 'Identifies assemblies using a component and the quantity required per build.',
+    inventory: 'Shows what can be used now after subtracting reserved stock.',
+    po: 'Shows which outstanding receipts can cover demand and when they arrive.',
+    demand: 'Shows how many units are needed in each planning period.',
+    supplier: 'Helps assess whether a supplier can deliver before the change date.',
+    price: 'Values the inventory exposed by the change when unit prices are available.',
+  }
   const [params, setParams] = useSearchParams()
   const [rows, setRows] = useState<Row[] | null>(null)
   const [orders, setOrders] = useState<Row[]>([])
@@ -264,6 +273,8 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
   }, {})
   const poRows = kind === 'po' ? [...new Map(filtered.map(row => [row.po_number, row])).values()] : []
   return <div className="space-y-4">
+    <details className="rounded-md bg-white p-3"><summary className="cursor-pointer font-medium" aria-label={`Why collect ${datasets[kind]} data?`}>{datasets[kind]} <span aria-hidden="true">ⓘ</span></summary><p className="mt-2">{purpose[kind]}</p></details>
+    {/^[1-9]\d*$/.test(params.get('ecr') ?? '') && <Link className={linkStyle} to={`${resourcePath}/ecrs/${params.get('ecr')}/readiness`}>Return to ECR-{params.get('ecr')} readiness</Link>}
     {failure ? <ErrorBox text={failure} retry={() => setRetry(value => value + 1)} /> : !rows ? <Loading label="Loading dataset" /> : <Panel title="Dataset records">
       <div className="mb-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Field label="Search records"><input className={input} value={query} onChange={event => setParam('q', event.target.value)} placeholder="Part, order, location, or supplier" /></Field>
