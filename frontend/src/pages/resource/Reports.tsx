@@ -223,6 +223,17 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
       ]} />
     </Panel>
     {values.summary && <Panel title="Assessment finding"><p>{values.summary}</p></Panel>}
+    {!!evidence?.analysis?.scenarios.length && !readOnly && <details className="rounded-md bg-white p-3">
+      <summary className="cursor-pointer font-medium">Compare planning options</summary>
+      <p className="my-2">These projections use analysis run {evidence.analysis.run_id}. Selecting an option updates the draft recommendation.</p>
+      <ul className="divide-y">{evidence.analysis.scenarios.map(option => <li key={option.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+        <div><strong>{option.label}</strong><p>Projected shortage {option.shortage_quantity} units · Action cost {option.action_cost ?? 'awaiting estimate'}</p></div>
+        <button type="button" className={button} disabled={busy || !option.eligible}
+          onClick={() => edit('recommendations', `${option.label} (${option.id}). Projected shortage: ${option.shortage_quantity} units. Based on analysis run ${evidence.analysis?.run_id}.`)}>
+          {option.eligible ? 'Use recommendation' : 'Unavailable'}</button>
+      </li>)}</ul>
+      {values.recommendations && <p role="status" className="mt-2">{values.recommendations}</p>}
+    </details>}
     <details className="rounded-md bg-white p-3"><summary className="cursor-pointer font-medium">Explore assessment evidence</summary>
       <nav aria-label="Assessment sections" className="flex flex-wrap items-center gap-1 rounded border bg-white p-1">
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
