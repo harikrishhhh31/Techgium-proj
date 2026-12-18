@@ -227,7 +227,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
           <h2 className="mt-2 text-lg font-semibold">{item.title}</h2>
           <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-slate-600"><span>{item.oldPart} → {item.newPart}</span>
             <span>Effective {date(item.proposed_effective_date)}</span><span>Requester: {item.requester}</span></p>
-        </div>{action}
+        </div>{tab !== 'overview' && action}
       </div>
       <nav aria-label="ECR workspace" className="flex overflow-x-auto border-t border-slate-200 px-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         {Object.entries(tabs).filter(([key]) => key !== 'decision' || showDecisionTab).map(([key, label]) => <NavLink key={key} to={ecrHref(item.id, key)}
@@ -238,18 +238,20 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     {error && <ErrorBox text={error} />}
     {dataError && <ErrorBox text={dataError} retry={() => setReload(value => value + 1)} />}
     {tab === 'overview' && <>
-      <Panel title="Original change request"><DetailGrid pairs={[
+      <Panel title="Received from Engineering"><DetailGrid pairs={[
         ['Reason for change', item.reason], ['Change type', item.change_type], ['Affected products', item.affected_products?.join(', ')],
         ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
         ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
         ['Expected benefit', item.expected_benefit], ['Customer or market basis', item.customer_or_market_basis],
         ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
       ]} /></Panel>
-      <Panel title="Resource assessment progress"><div className="flex flex-wrap gap-3 text-sm">
-        <Link className={linkStyle} to={ecrHref(item.id, 'readiness')}><Badge value={item.report?.ready_for_analysis ? 'Data ready' : 'Data pending'} /></Link>
-        <Link className={linkStyle} to={ecrHref(item.id, 'impact')}><Badge value={status} /></Link>
-        <Link className={linkStyle} to={ecrHref(item.id, 'report')}><Badge value={item.report?.status ?? 'Report not started'} /></Link>
-      </div></Panel>
+      <Panel title="Next step">
+        {item.report?.status === 'submitted' || analysis
+          ? <Link className={primary} to={ecrHref(item.id, 'report')}>{item.report?.status === 'submitted' ? 'View submitted report' : 'Review assessment'}</Link>
+          : item.report?.ready_for_analysis
+            ? <Link className={primary} to={ecrHref(item.id, 'impact')}>Review impact analysis</Link>
+            : <Link className={primary} to={ecrHref(item.id, 'readiness')}>Check planning data</Link>}
+      </Panel>
     </>}
     {tab === 'readiness' && <Panel title="Dataset checklist">
       {!readiness && !overview.demo && !dataError && <Loading label="Checking both affected parts" />}
