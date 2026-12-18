@@ -144,7 +144,12 @@ def update_ecr_status(
     commit: bool = True, expected_revision: int | None = None,
 ) -> dict:
     ecr = _find_ecr(db, ecr_id)
-    if status == Status.SUBMITTED:
+    resource_query = status == Status.RETURNED and "resource_manager" in actor.get("roles", ()) and "planner" not in actor.get("roles", ())
+    if resource_query:
+        _require_role(actor, "resource_manager")
+        if not comment or not comment.strip() or expected_revision is None:
+            raise HTTPException(422, "A revision and a question for Engineering are required")
+    elif status == Status.SUBMITTED:
         _require_requester(ecr, actor)
     else:
         _require_role(actor, "planner")
@@ -154,7 +159,7 @@ def update_ecr_status(
         raise HTTPException(409, "A newer ECR revision is available")
 
     previous = ecr.status
-    if status not in TRANSITIONS[Status(previous)]:
+    if status not in TRANSITIONS[Status(previous)] and not (resource_query and previous == Status.SUBMITTED):
         raise HTTPException(409, f"Cannot change ECR status from {previous} to {status}")
 
     warnings = []

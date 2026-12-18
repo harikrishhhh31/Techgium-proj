@@ -134,6 +134,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [query, setQuery] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'ready' | 'analysis' | null>(null)
 
   const oldId = item?.old_part_id
@@ -246,12 +247,23 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
         ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
       ]} /></Panel>
       <Panel title="Next step">
-        {item.report?.status === 'submitted' || analysis
+        {item.status === 'returned' ? <p>Awaiting clarification from Engineering.</p> : item.report?.status === 'submitted' || analysis
           ? <Link className={primary} to={ecrHref(item.id, 'report')}>{item.report?.status === 'submitted' ? 'View submitted report' : 'Review assessment'}</Link>
           : item.report?.ready_for_analysis
             ? <Link className={primary} to={ecrHref(item.id, 'impact')}>Review impact analysis</Link>
             : <Link className={primary} to={ecrHref(item.id, 'readiness')}>Check planning data</Link>}
       </Panel>
+      {!overview.demo && ['submitted', 'under_review'].includes(item.status) && item.report?.status !== 'submitted' &&
+        <button className={button} onClick={() => setQuery('')}>Ask Engineering a question</button>}
+      {query !== null && <Dialog title="Return revision to Engineering" close={() => setQuery(null)}>
+        <label>Question for ECM<textarea className="block w-full rounded border p-2" value={query} maxLength={10000} onChange={event => setQuery(event.target.value)} /></label>
+        <button className={primary} disabled={busy || !query.trim()} onClick={async () => {
+          setBusy(true)
+          try { await resource.returnQuery(item, query); setQuery(null); refresh() }
+          catch (failure) { setError(errorMessage(failure)) }
+          finally { setBusy(false) }
+        }}>Send question</button>
+      </Dialog>}
     </>}
     {tab === 'readiness' && <Panel title="Dataset checklist">
       {!readiness && !overview.demo && !dataError && <Loading label="Checking both affected parts" />}

@@ -4,7 +4,10 @@ from sqlalchemy.orm import sessionmaker
 
 import seed_resource_demo as demo
 from app.db.initialize import initialize_database
-from app.api.resource_assessment import assessment_context, prepare
+from app.api.resource_assessment import assessment_context, prepare, return_query
+from app.api.seed_resource_assessments import AUTHOR
+from app.modules.change import api as change
+from fastapi import HTTPException
 from app.modules.auth.models import AuthUser
 from app.modules.auth.seed_local import DEFAULT_DEMO_ACCOUNTS
 from app.modules.resource import api as resource
@@ -55,5 +58,15 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
                 else:
                     assert prepared["generated_fields"]["summary"]
                     assert prepared["summary"] == report["summary"]
+            draft = next(row for row in resource.list_reports(db=db) if row["status"] == "draft")
+            eid, revision = draft["ecr_id"], draft["revision"]
+            result = return_query(eid, revision, db, actor, "Can the effective date move?")
+            assert result["status"] == "returned"
+            with pytest.raises(HTTPException) as repeated:
+                return_query(eid, revision, db, actor, "Repeated query")
+            assert repeated.value.status_code == 409
+            resubmitted = change.update_ecr_status(eid, change.Status.SUBMITTED, db=db, actor=AUTHOR)
+            assert resubmitted["revision"] == revision + 1
+            assert prepare(eid, revision + 1, db, actor)["generated_fields"]["summary"]
     finally:
         engine.dispose()

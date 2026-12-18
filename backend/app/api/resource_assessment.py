@@ -1,6 +1,6 @@
 """Compose Resource reports with Change revisions and verified Analysis evidence."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -11,9 +11,22 @@ from app.modules.resource import api as resource
 router = APIRouter(prefix="/resource-planning", dependencies=[resource.resource_writer])
 
 
+@router.post("/ecrs/{ecr_id}/revisions/{revision}/query")
+def return_query(ecr_id: int, revision: int, db: resource.Db, actor: resource.Actor,
+                 question: str = Body(embed=True, min_length=1, max_length=10000)):
+    report = resource.get_report(ecr_id, revision, db=db)
+    if report and report["status"] == "submitted":
+        raise HTTPException(409, "This assessment has already been sent to Planner")
+    return change.update_ecr_status(ecr_id, change.Status.RETURNED, db=db,
+                                    actor={"sub": actor["sub"], "roles": ["resource_manager"]},
+                                    comment=question.strip(), expected_revision=revision)
+
+
 @router.post("/ecrs/{ecr_id}/revisions/{revision}/prepare")
 def prepare(ecr_id: int, revision: int, db: resource.Db, actor: resource.Actor):
     report = resource.get_report(ecr_id, revision, db=db)
+    if change.get_ecr(ecr_id, db=db)["status"] == change.Status.RETURNED:
+        return report
     if report and report["status"] == "submitted":
         return report
     fields = change.get_revision(ecr_id, revision, db=db)["fields"]

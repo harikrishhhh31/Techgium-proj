@@ -115,7 +115,7 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
   const [dialog, setDialog] = useState<'preview' | 'submit' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null)
-  const readOnly = item.report?.status === 'submitted' || demo || historical
+  const readOnly = item.report?.status === 'submitted' || item.status === 'returned' || demo || historical
   const [tab, setTab] = useState<AssessmentTab>('Overview')
   const [evidence, setEvidence] = useState<Assessment | null>(initialEvidence ?? null)
   const [evidenceError, setEvidenceError] = useState('')

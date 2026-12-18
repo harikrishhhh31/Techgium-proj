@@ -130,6 +130,7 @@ export const resource = {
     return { items, parts, counts, activities, constraints, decisions, reports, demo: false }
   },
   templates: (signal?: AbortSignal) => api.get<Record<Dataset, string[]>>(`${base}/templates`, signal),
+  returnQuery: (ecr: Ecr, question: string) => api.post(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/query`, { question }),
   dataset: (kind: Dataset, demo: boolean, signal?: AbortSignal) =>
     demo ? Promise.resolve(demoDataset(kind)) : api.get<Row[]>(`${base}/datasets/${kind}`, signal),
   validate: (kind: Dataset, file: File, mapping: Record<string, string>) => api.upload<{ row_count: number; preview: Row[] }>(`${base}/uploads/${kind}/validate`, file, mapping),
