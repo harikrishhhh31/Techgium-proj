@@ -3,6 +3,7 @@ import { demoDataset, demoOverview } from './resourcePreview'
 
 const base = '/resource-planning'
 export const datasets = {
+  'planned-builds': 'Planned builds',
   'part-master': 'Part Master',
   bom: 'Bill of Materials', inventory: 'Inventory', po: 'Purchase Orders',
   demand: 'Demand', supplier: 'Suppliers', price: 'Material Prices',
@@ -65,6 +66,7 @@ export type Ecr = {
   preferred_option?: string | null; attachments?: string[]; risk_notes?: string | null
 }
 export type Assessment = {
+  build_requirements?: Row[]
   ecr: Ecr; analysis: Analysis | null; parts: (Row | null)[]; part_names: Record<string, string>
   bom: Row[]; inventory: Row[]; orders: Row[]; suppliers: Row[]; restrictions: Row[]; prices: Row[]
   constraints: Constraint[]; part_suppliers: Record<string, string[]>; currency: string | null; has_planning_data: boolean

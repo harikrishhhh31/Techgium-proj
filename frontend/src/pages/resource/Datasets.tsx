@@ -19,6 +19,7 @@ const descriptions: Record<Dataset, string> = {
   inventory: 'Review stock balances, reservations, and location-level availability.',
   po: 'Review purchase orders and their individual delivery schedules.',
   demand: 'Review recorded demand by part and planning period.',
+  'planned-builds': 'Import one total per assembly and build date.',
   supplier: 'Review supplier lead times, delivery performance, and associated parts.',
   price: 'Review uploaded material unit prices. Currency and pricing units are unavailable from this dataset.',
 }
@@ -227,6 +228,7 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
     inventory: 'Shows what can be used now after subtracting reserved stock.',
     po: 'Shows which outstanding receipts can cover demand and when they arrive.',
     demand: 'Shows how many units are needed in each planning period.',
+    'planned-builds': 'Traces component requirements back to scheduled assemblies.',
     supplier: 'Helps assess whether a supplier can deliver before the change date.',
     price: 'Values the inventory exposed by the change when unit prices are available.',
   }

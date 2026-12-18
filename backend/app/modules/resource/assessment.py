@@ -49,6 +49,41 @@ class AssessmentNarrative(BaseModel):
         )
 
 
+def planned_requirements(snapshot, fields, parts):
+    """Attribute existing demand to builds under a one-for-one replacement assumption."""
+    if not all(parts):
+        return []
+    old, new = (part["part_number"] for part in parts)
+    scope = set(fields.get("affected_products") or [])
+    edges = {}
+    for line in snapshot.get("bom", []):
+        edges.setdefault(line["parent_part"], []).append(line)
+    result = []
+    for build in snapshot.get("planned_builds", []):
+        assembly = build["assembly_part"]
+        pending = [(assembly, build["build_quantity"], frozenset(), False)]
+        totals = {old: 0, new: 0}
+        cycle = False
+        while pending:
+            parent, quantity, ancestors, switching = pending.pop()
+            if parent in ancestors:
+                cycle = True
+                break
+            switching = switching or (parent in scope and build["build_date"] >= str(fields["proposed_effective_date"]))
+            for line in edges.get(parent, []):
+                component = line["component_part"]
+                required = quantity * line["quantity"]
+                if component in totals:
+                    totals[new if switching and component == old else component] += required
+                else:
+                    pending.append((component, required, ancestors | {parent}, switching))
+        if cycle or any(totals.values()):
+            result.append({**build, "old_required": None if cycle else totals[old],
+                           "new_required": None if cycle else totals[new],
+                           "issue": "Check cyclic BOM" if cycle else None})
+    return result
+
+
 def build_assessment(record: dict, ecr: dict, run: dict | None, snapshot: dict, currency: str | None) -> dict:
     fields = record["fields"]
     ids = (fields["old_part_id"], fields["new_part_id"])
@@ -70,6 +105,7 @@ def build_assessment(record: dict, ecr: dict, run: dict | None, snapshot: dict, 
         "ecr": {**fields, "id": ecr["id"], "revision": record["revision"], "status": ecr["status"]},
         "analysis": run,
         "parts": parts, "bom": bom, "part_names": names,
+        "build_requirements": planned_requirements(snapshot, fields, parts),
         "inventory": [row for row in snapshot.get("inventory", []) if row["part_number"] in numbers],
         "orders": [row for row in orders if row["part_number"] in numbers],
         "suppliers": [row for row in snapshot.get("suppliers", []) if row["supplier_code"] in suppliers],

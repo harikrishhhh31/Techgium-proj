@@ -37,7 +37,7 @@ Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[dict, Depends(get_current_user)]
 resource_writer = Depends(require_role("resource_manager"))
 ColumnMapping = Annotated[str | None, Form(description="JSON object mapping required fields to CSV column names")]
-UploadType = Literal["part-master", "bom", "inventory", "po", "demand", "supplier", "price"]
+UploadType = Literal["part-master", "bom", "inventory", "po", "demand", "supplier", "price", "planned-builds"]
 
 
 def assessment_reader():

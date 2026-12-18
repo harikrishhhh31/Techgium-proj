@@ -82,6 +82,8 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
         ['Replacement', partNumbers.join(' → ')], ['Replacement quantity', unavailable]]} />
       {interactive && <input className={input} aria-label="Search affected assemblies" placeholder="Search by part or assembly"
         value={search} onChange={event => setSearch(event.target.value)} />}
+      {!!evidence.build_requirements?.length && <div><h4>Planned build requirements</h4><p>Assumes one replacement per old component. These quantities explain demand.</p>
+        <Rows rows={evidence.build_requirements} fields={['assembly_part', 'build_date', 'build_quantity', 'old_required', 'new_required', 'issue']} /></div>}
       <Rows rows={rows.filter(row => !interactive || Object.values(row).join(' ').toLowerCase().includes(search.toLowerCase()))}
         fields={['parent_part', 'parent_name', 'component_part', 'component_name', 'quantity']} />
       {assemblies.length > 0 && <div><h4 className="font-semibold">Assembly hierarchy</h4>{assemblies.map(assembly =>

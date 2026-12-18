@@ -19,6 +19,7 @@ from app.modules.audit import api as audit_api
 from . import models, schemas
 
 TEMPLATES = {
+    "planned-builds": (schemas.PlannedBuildRow, models.PlannedBuild, ("assembly_part", "build_date")),
     "part-master": (schemas.PartMasterRow, Part, ("part_number",)),
     "bom": (schemas.BomRow, models.BomItem, ("parent_part", "component_part")),
     "inventory": (schemas.InventoryRow, models.InventoryBalance, ("part_number", "location")),
@@ -150,6 +151,7 @@ def get_snapshot(*, db: Session) -> dict:
         "open_pos": list_open_pos(db=db),
         "purchase_orders": list_dataset("po", db=db),
         "demand": _rows(models.DemandPeriod, db),
+        "planned_builds": _rows(models.PlannedBuild, db),
         "suppliers": list_suppliers(db=db),
         "restrictions": _rows(models.SupplierRestriction, db),
         "prices": _rows(models.MaterialPrice, db),
