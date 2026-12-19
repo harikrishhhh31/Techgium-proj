@@ -21,7 +21,7 @@ export default function ResourcePlanning() {
       }))
       setLeadTimes(lts)
       // load conflicts for active ecrs
-      const active = e.filter((x:any)=>x.status==='draft' || x.status==='analyzed')
+      const active = e.filter((x:any)=>['draft', 'submitted', 'under_review', 'held', 'analyzed', 'analyzing', 'analysing'].includes((x.status || '').toLowerCase()))
       const confs = await Promise.all(active.map(async (x:any) => {
         try { const r = await api.get<any>(`/ecrs/${x.id}/conflicts`); return r } catch { return { ecr_id: x.id, ecr_number: x.ecr_number, summary:{total:0,high:0,medium:0,low:0}, conflicts:[] } }
       }))

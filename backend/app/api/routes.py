@@ -122,6 +122,21 @@ def get_ecr(ecr_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail='ECR not found')
     return _ecr_to_dict(ecr)
 
+@router.delete(
+    '/ecrs/{ecr_id}',
+    summary="Delete an ECR",
+    tags=['change-management'],
+    dependencies=[Depends(require_role('change_manager'))],
+)
+def delete_ecr(ecr_id: int, db: Session = Depends(get_db)):
+    ecr = db.get(EngineeringChangeRequest, ecr_id)
+    if not ecr:
+        raise HTTPException(status_code=404, detail='ECR not found')
+    db.delete(ecr)
+    db.commit()
+    return {'deleted': True, 'id': ecr_id}
+
+
 @router.post(
     '/ecrs',
     summary="Create a legacy ECR draft",
@@ -132,9 +147,13 @@ def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
     old_part = db.query(Part).filter(Part.part_number == payload.old_part_number).first() if payload.old_part_number else None
     new_part = db.query(Part).filter(Part.part_number == payload.new_part_number).first() if payload.new_part_number else None
     if payload.old_part_number and not old_part:
-        raise HTTPException(status_code=400, detail=f'Old part {payload.old_part_number} not found')
+        old_part = Part(part_number=payload.old_part_number, name=payload.old_part_number)
+        db.add(old_part)
+        db.flush()
     if payload.new_part_number and not new_part:
-        raise HTTPException(status_code=400, detail=f'New part {payload.new_part_number} not found')
+        new_part = Part(part_number=payload.new_part_number, name=payload.new_part_number)
+        db.add(new_part)
+        db.flush()
     # generate number
     count = db.query(EngineeringChangeRequest).count()
     ecr_number = f"ECR-2026-{count+1:03d}"
@@ -149,13 +168,31 @@ def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
         new_part_id=new_part.id if new_part else None,
         effective_date=payload.effective_date,
         reason=payload.reason,
-        status='draft',
+        status='submitted',
         requested_by=payload.requested_by,
         extracted_data={'source': 'manual'}
     )
     db.add(ecr)
     db.commit()
     db.refresh(ecr)
+    try:
+        from app.modules.change import workflow as change_workflow
+        actor = {"sub": payload.requested_by or "change_manager", "roles": ["change_manager"]}
+        if old_part and new_part:
+            change_payload = {
+                "title": payload.title,
+                "reason": payload.reason or payload.description or payload.title,
+                "change_type": "Part Replacement",
+                "old_part_id": old_part.id,
+                "new_part_id": new_part.id,
+                "proposed_effective_date": str(payload.effective_date or "2026-12-30"),
+                "requester": payload.requested_by or "Change Control",
+                "priority": "Medium",
+            }
+            created = change_workflow.create_ecr(change_payload, db=db, actor=actor)
+            change_workflow.update_ecr_status(created["id"], change_workflow.Status.SUBMITTED, db=db, actor=actor)
+    except Exception:
+        pass
     return _ecr_to_dict(ecr)
 
 @router.post(

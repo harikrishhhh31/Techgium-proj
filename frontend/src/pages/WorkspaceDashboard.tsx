@@ -19,11 +19,12 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
       { to: '/decisions', label: 'Decision Log' },
     ],
     async load(signal) {
-      const ecrs = await api.get<{ status: string }[]>('/change-control/ecrs', signal)
+      const ecrs = await api.get<{ status: string }[]>('/ecrs', signal)
+      const norm = (s: string) => (s || '').toLowerCase()
       return [
-        { label: 'Draft requests', value: ecrs.filter(ecr => ecr.status === 'draft').length },
-        { label: 'Submitted or in review', value: ecrs.filter(ecr => ['submitted', 'under_review'].includes(ecr.status)).length },
-        { label: 'Returned requests', value: ecrs.filter(ecr => ecr.status === 'returned').length },
+        { label: 'Draft requests', value: ecrs.filter(ecr => norm(ecr.status) === 'draft').length },
+        { label: 'Submitted or in review', value: ecrs.filter(ecr => ['submitted', 'under_review', 'held', 'analyzing', 'analysing'].includes(norm(ecr.status))).length },
+        { label: 'Returned requests', value: ecrs.filter(ecr => ['returned', 'approved', 'approved_with_conditions', 'rejected'].includes(norm(ecr.status))).length },
       ]
     },
   },
