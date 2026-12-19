@@ -38,10 +38,22 @@ def _report(db: Session, ecr_id: int, revision: int, actor: str) -> ResourceRepo
     return report
 
 
+def _sync_owner(db: Session, ecr_id: int, report_status: str | None) -> None:
+    try:
+        from app.modules.change.models import ECR
+        from app.modules.change.workflow import sync_current_owner
+    except Exception:
+        return
+    ecr = db.get(ECR, ecr_id)
+    if ecr is not None:
+        sync_current_owner(ecr, db, report_status=report_status)
+
+
 def _save(db: Session, report: ResourceReport, actor: str, action: str) -> dict:
     report.updated_at = datetime.now(timezone.utc)
     report.updated_by = actor
     try:
+        _sync_owner(db, report.ecr_id, report.status)
         audit_api.log_event(actor, action, f"ecr:{report.ecr_id}", {"revision": report.revision}, db=db)
         db.flush()
         result = _data(report)

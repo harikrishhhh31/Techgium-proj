@@ -18,6 +18,7 @@ class ECR(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     requester_subject: Mapped[str] = mapped_column(String(255), index=True)
     status: Mapped[str] = mapped_column(String(32))
+    current_owner: Mapped[str] = mapped_column(String(16), default="ecm")
     fields: Mapped[dict] = mapped_column(JSON)
     revision: Mapped[int] = mapped_column(default=0)
     version: Mapped[int] = mapped_column(default=1)

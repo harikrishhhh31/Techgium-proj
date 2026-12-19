@@ -32,7 +32,7 @@ export default function ChangeControl() {
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [form, setForm] = useState({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', requested_by: 'Change Control' })
-  const [extractText, setExtractText] = useState('Replace CMP-2001 Motor Housing V1 with CMP-2001B Motor Housing V2 on 2026-12-30 because of quality issues and thermal performance improvement.')
+  const [extractText, setExtractText] = useState('Replace ECM-DEMO-03-OLD Motor Housing V1 with ECM-DEMO-03-NEW Motor Housing V2 on 2026-12-30 because of quality issues and thermal performance improvement.')
   const [extracting, setExtracting] = useState(false)
   const [extracted, setExtracted] = useState<any>(null)
 

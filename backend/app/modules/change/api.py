@@ -53,7 +53,7 @@ def resource_queue(db: Db):
         {**get_revision(ecr["id"], ecr["revision"], db=db)["fields"],
          "engineering_reply": next((entry["comment"] for entry in reversed(workflow.feedback_history(ecr["id"], db))
                                     if entry["revision"] == ecr["revision"] and entry["status"] == Status.SUBMITTED), None),
-         **{key: ecr[key] for key in ("id", "status", "revision", "updated_at")}}
+         **{key: ecr[key] for key in ("id", "status", "current_owner", "revision", "updated_at")}}
         for ecr in list_ecrs(db=db) if ecr["revision"]
     ]
 

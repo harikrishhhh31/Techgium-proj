@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS ecr (
     id INTEGER NOT NULL,
     requester_subject VARCHAR(255) NOT NULL,
     status VARCHAR(32) NOT NULL,
+    current_owner VARCHAR(16) NOT NULL,
     fields JSON NOT NULL,
     revision INTEGER NOT NULL,
     version INTEGER NOT NULL,
