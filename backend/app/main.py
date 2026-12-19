@@ -2,7 +2,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.initialize import initialize_database
-from app.api.resource_assessment import assessment_context
+from app.api.resource_assessment import assessment_context, router as preparation_router
 from app.api.routes import public_router, router
 from app.modules import REGISTERED_MODULES
 from app.modules.analysis.api import router as analysis_router
@@ -41,6 +41,7 @@ app.include_router(public_router, prefix='/api')
 app.include_router(auth_router, prefix='/api')
 app.include_router(change_router, prefix='/api')
 app.include_router(resource_router, prefix='/api')
+app.include_router(preparation_router, prefix='/api')
 app.include_router(analysis_router, prefix='/api')
 app.include_router(planner_router, prefix='/api')
 app.include_router(router, prefix='/api', dependencies=[Depends(require_app_access)])

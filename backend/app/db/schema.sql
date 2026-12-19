@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS decision (
 
 CREATE INDEX IF NOT EXISTS ix_decision_ecr_id ON decision (ecr_id);
 
+CREATE TABLE IF NOT EXISTS planned_build (
+    "key" VARCHAR(64) PRIMARY KEY NOT NULL,
+    source_name VARCHAR(255) NOT NULL,
+    uploaded_at DATETIME NOT NULL,
+    data JSON NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS demand_period (
     "key" VARCHAR(64) NOT NULL,
     source_name VARCHAR(255) NOT NULL,

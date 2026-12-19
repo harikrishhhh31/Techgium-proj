@@ -6,6 +6,7 @@ export const previewTemplates: Record<Dataset, string[]> = {
   inventory: ['part_number', 'location', 'on_hand', 'reserved', 'safety_stock'],
   po: ['po_number', 'schedule_line', 'part_number', 'supplier_code', 'order_date', 'due_date', 'quantity', 'received_quantity', 'status'],
   demand: ['part_number', 'period_start', 'quantity'],
+  'planned-builds': ['assembly_part', 'build_date', 'build_quantity'],
   supplier: ['supplier_code', 'name', 'lead_time_days', 'on_time_rate'],
   price: ['part_number', 'unit_price'],
 }
@@ -14,6 +15,7 @@ planned.setDate(planned.getDate() + 28)
 const date = planned.toISOString().slice(0, 10)
 const stamp = new Date().toISOString()
 const fixtures: Record<Dataset, Row[]> = {
+  'planned-builds': [],
   'part-master': [
     { part_number: 'ASM-410', name: 'Conveyor drive assembly' },
     { part_number: 'BRG-220', name: 'Drive bearing' },

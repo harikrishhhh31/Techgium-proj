@@ -1,6 +1,6 @@
 """Assemble report evidence from a verified analysis and its stored inputs."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, PositiveInt
 
@@ -49,6 +49,71 @@ class AssessmentNarrative(BaseModel):
         )
 
 
+def planned_requirements(snapshot, fields, parts):
+    """Attribute existing demand to builds under a one-for-one replacement assumption."""
+    if not all(parts):
+        return []
+    old, new = (part["part_number"] for part in parts)
+    scope = set(fields.get("affected_products") or [])
+    edges = {}
+    for line in snapshot.get("bom", []):
+        edges.setdefault(line["parent_part"], []).append(line)
+    result = []
+    for build in snapshot.get("planned_builds", []):
+        assembly = build["assembly_part"]
+        pending = [(assembly, build["build_quantity"], frozenset(), False)]
+        totals = {old: 0, new: 0}
+        cycle = False
+        while pending:
+            parent, quantity, ancestors, switching = pending.pop()
+            if parent in ancestors:
+                cycle = True
+                break
+            switching = switching or (parent in scope and build["build_date"] >= str(fields["proposed_effective_date"]))
+            for line in edges.get(parent, []):
+                component = line["component_part"]
+                required = quantity * line["quantity"]
+                if component in totals:
+                    totals[new if switching and component == old else component] += required
+                else:
+                    pending.append((component, required, ancestors | {parent}, switching))
+        if cycle or any(totals.values()):
+            result.append({**build, "old_required": None if cycle else totals[old],
+                           "new_required": None if cycle else totals[new],
+                           "issue": "Check cyclic BOM" if cycle else None})
+    return result
+
+
+def dated_balances(snapshot, parts, orders, run, effective):
+    if not run or not all(parts):
+        return []
+    start = str(run["as_of"])
+    end = (date.fromisoformat(start) + timedelta(weeks=run["horizon_weeks"])).isoformat()
+    events = {start: [0, 0]}
+    if start <= str(effective) < end:
+        events[str(effective)] = [0, 0]
+    opening, safety = [], []
+    for i, part in enumerate(parts):
+        number = part["part_number"]
+        balances = [x for x in snapshot.get("inventory", []) if x["part_number"] == number]
+        opening.append(sum(x["on_hand"] - x["reserved"] for x in balances))
+        safety.append(sum(x["safety_stock"] for x in balances))
+        for row in snapshot.get("demand", []):
+            day = row["period_start"]
+            if row["part_number"] == number and start <= day < end:
+                events.setdefault(day, [0, 0])[i] -= row["quantity"]
+        for row in orders:
+            day = row["due_date"]
+            if row["part_number"] == number and row.get("status") == "open" and start <= day < end:
+                events.setdefault(day, [0, 0])[i] += row["quantity"] - row["received_quantity"]
+    result = []
+    for day, change in sorted(events.items()):
+        opening = [balance + delta for balance, delta in zip(opening, change)]
+        result.append({"date": day, "old_balance": opening[0], "new_balance": opening[1],
+                       "new_shortage": max(0, -opening[1]), "new_buffer_gap": max(0, safety[1] - max(0, opening[1]))})
+    return result
+
+
 def build_assessment(record: dict, ecr: dict, run: dict | None, snapshot: dict, currency: str | None) -> dict:
     fields = record["fields"]
     ids = (fields["old_part_id"], fields["new_part_id"])
@@ -70,6 +135,8 @@ def build_assessment(record: dict, ecr: dict, run: dict | None, snapshot: dict, 
         "ecr": {**fields, "id": ecr["id"], "revision": record["revision"], "status": ecr["status"]},
         "analysis": run,
         "parts": parts, "bom": bom, "part_names": names,
+        "build_requirements": planned_requirements(snapshot, fields, parts),
+        "dated_balances": dated_balances(snapshot, parts, orders, run, fields.get("proposed_effective_date")),
         "inventory": [row for row in snapshot.get("inventory", []) if row["part_number"] in numbers],
         "orders": [row for row in orders if row["part_number"] in numbers],
         "suppliers": [row for row in snapshot.get("suppliers", []) if row["supplier_code"] in suppliers],

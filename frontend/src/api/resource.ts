@@ -3,6 +3,7 @@ import { demoDataset, demoOverview } from './resourcePreview'
 
 const base = '/resource-planning'
 export const datasets = {
+  'planned-builds': 'Planned builds',
   'part-master': 'Part Master',
   bom: 'Bill of Materials', inventory: 'Inventory', po: 'Purchase Orders',
   demand: 'Demand', supplier: 'Suppliers', price: 'Material Prices',
@@ -59,12 +60,15 @@ export type Decision = {
   selected_scenario: string | null; analysis_run_id?: number | null; created_at: string; conditions: string[]; brief?: string | null
 }
 export type Ecr = {
+  engineering_reply?: string
   id: number; title: string; reason: string; change_type: string; old_part_id: number; new_part_id: number
   proposed_effective_date: string; requester: string; priority: string; status: string; revision: number; updated_at: string
   affected_products?: string[]; expected_benefit?: string | null; customer_or_market_basis?: string | null
   preferred_option?: string | null; attachments?: string[]; risk_notes?: string | null
 }
 export type Assessment = {
+  build_requirements?: Row[]
+  dated_balances?: { date: string; old_balance: number; new_balance: number; new_shortage: number; new_buffer_gap: number }[]
   ecr: Ecr; analysis: Analysis | null; parts: (Row | null)[]; part_names: Record<string, string>
   bom: Row[]; inventory: Row[]; orders: Row[]; suppliers: Row[]; restrictions: Row[]; prices: Row[]
   constraints: Constraint[]; part_suppliers: Record<string, string[]>; currency: string | null; has_planning_data: boolean
@@ -97,6 +101,10 @@ export const resource = {
       throw error
     })
     if (queue === null) return demoOverview()
+    for (const ecr of queue) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      await api.post(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/prepare`, {})
+    }
     const [parts, counts, activities, constraints, decisions, reports] = await Promise.all([
       api.get<Part[]>('/parts', signal),
       api.get<Record<Dataset, number>>(`${base}/datasets`, signal),
@@ -123,6 +131,7 @@ export const resource = {
     return { items, parts, counts, activities, constraints, decisions, reports, demo: false }
   },
   templates: (signal?: AbortSignal) => api.get<Record<Dataset, string[]>>(`${base}/templates`, signal),
+  returnQuery: (ecr: Ecr, question: string) => api.post(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/query`, { question }),
   dataset: (kind: Dataset, demo: boolean, signal?: AbortSignal) =>
     demo ? Promise.resolve(demoDataset(kind)) : api.get<Row[]>(`${base}/datasets/${kind}`, signal),
   validate: (kind: Dataset, file: File, mapping: Record<string, string>) => api.upload<{ row_count: number; preview: Row[] }>(`${base}/uploads/${kind}/validate`, file, mapping),

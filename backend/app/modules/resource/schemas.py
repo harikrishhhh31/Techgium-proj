@@ -35,7 +35,7 @@ class PartMasterRow(Row):
 
 
 class PartReferencedRow(Row):
-    @field_validator("part_number", "parent_part", "component_part", check_fields=False)
+    @field_validator("part_number", "parent_part", "component_part", "assembly_part", check_fields=False)
     @classmethod
     def existing_part(cls, value: str, info: ValidationInfo) -> str:
         if info.context is not None and value not in info.context["parts"]:
@@ -97,6 +97,12 @@ class PORow(PartReferencedRow):
         if quantity is not None and value > quantity:
             raise ValueError("Received quantity cannot exceed quantity ordered")
         return value
+
+
+class PlannedBuildRow(PartReferencedRow):
+    assembly_part: Name
+    build_date: IsoDate
+    build_quantity: Positive
 
 
 class DemandRow(PartReferencedRow):

@@ -31,6 +31,10 @@ class POScheduleLine(SourceRow, Base):
     __tablename__ = "po_schedule_line"
 
 
+class PlannedBuild(SourceRow, Base):
+    __tablename__ = "planned_build"
+
+
 class DemandPeriod(SourceRow, Base):
     __tablename__ = "demand_period"
 
