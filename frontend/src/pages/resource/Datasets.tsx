@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { datasets, errorMessage, issues, resource } from '../../api/resource'
 import type { Dataset, Issue, Overview, Row } from '../../api/resource'
@@ -233,6 +233,7 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
     price: 'Values the inventory exposed by the change when unit prices are available.',
   }
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   const [rows, setRows] = useState<Row[] | null>(null)
   const [orders, setOrders] = useState<Row[]>([])
   const [headers, setHeaders] = useState<string[] | null>(null)
@@ -322,6 +323,11 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
       </button>
     </div>
     {upload && headers && <Upload key={kind} kind={kind} required={headers} demo={overview.demo} close={() => setParam('upload', '')}
-      done={() => { setRetry(value => value + 1); refresh() }} onValidated={refresh} />}
+      done={() => {
+        refresh()
+        const ecr = params.get('ecr')
+        if (ecr && /^[1-9]\d*$/.test(ecr)) navigate(`${resourcePath}/ecrs/${ecr}/readiness`)
+        else setRetry(value => value + 1)
+      }} onValidated={refresh} />}
   </div>
 }

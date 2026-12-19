@@ -8,10 +8,11 @@ from app.modules.analysis import api as analysis
 from app.modules.change import api as change
 from app.modules.resource import api as resource
 
-router = APIRouter(prefix="/resource-planning", dependencies=[resource.resource_writer])
+router = APIRouter(prefix="/resource-planning", tags=["resource-planning"],
+                   dependencies=[resource.resource_writer])
 
 
-@router.post("/ecrs/{ecr_id}/revisions/{revision}/query")
+@router.post("/ecrs/{ecr_id}/revisions/{revision}/query", summary="Return a revision with a question for Engineering")
 def return_query(ecr_id: int, revision: int, db: resource.Db, actor: resource.Actor,
                  question: str = Body(embed=True, min_length=1, max_length=10000)):
     report = resource.get_report(ecr_id, revision, db=db)
@@ -22,7 +23,7 @@ def return_query(ecr_id: int, revision: int, db: resource.Db, actor: resource.Ac
                                     comment=question.strip(), expected_revision=revision)
 
 
-@router.post("/ecrs/{ecr_id}/revisions/{revision}/prepare")
+@router.post("/ecrs/{ecr_id}/revisions/{revision}/prepare", summary="Prepare a Resource assessment from verified planning data")
 def prepare(ecr_id: int, revision: int, db: resource.Db, actor: resource.Actor):
     report = resource.get_report(ecr_id, revision, db=db)
     if change.get_ecr(ecr_id, db=db)["status"] == change.Status.RETURNED:

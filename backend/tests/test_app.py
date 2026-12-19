@@ -566,3 +566,46 @@ def test_resource_assessment_demo_seeds_open_through_normal_api(tmp_path, monkey
         assert client.put(f"{base}/ecrs/{second_id}/revisions/1/report", json={"summary": "Denied"}).status_code == 403
         assert client.get(f"/api/planner/ecrs/{first_id}/review").json()["resource_report"]["status"] == "submitted"
     engine.dispose()
+
+
+def test_resource_clarification_and_finalization_across_signed_in_roles(sample_data):
+    from app.api.seed_resource_assessments import seed_resource_assessments
+
+    with SessionLocal() as db:
+        (_, _), (ecr_id, _), *_ = seed_resource_assessments(db)
+
+    resource = authenticated_client("resource_manager")
+    engineering = authenticated_client("change_manager")
+    planner = authenticated_client("planner")
+    original = f"/api/resource-planning/ecrs/{ecr_id}/revisions/1"
+    change = f"/api/change-control/ecrs/{ecr_id}"
+    review = f"/api/planner/ecrs/{ecr_id}/review"
+    question = {"question": "Is the cutover date fixed?"}
+    answer = {"answer": "The proposed date is fixed."}
+    try:
+        assert planner.post(f"{original}/query", json=question).status_code == 403
+        assert resource.post(f"{original}/query", json=question).json()["status"] == "returned"
+        assert engineering.get(f"{change}/feedback").json()[-1]["comment"] == question["question"]
+        assert resource.post(f"{change}/revisions/1/reply", json=answer).status_code == 403
+        assert engineering.post(f"{change}/revisions/1/reply", json=answer).json()["revision"] == 2
+        assert engineering.post(f"{change}/revisions/1/reply", json=answer).status_code == 409
+
+        queue = resource.get("/api/change-control/ecrs/resource-queue").json()
+        assert next(row for row in queue if row["id"] == ecr_id)["engineering_reply"] == answer["answer"]
+        revised = f"/api/resource-planning/ecrs/{ecr_id}/revisions/2"
+        response = resource.post(f"{revised}/prepare")
+        assert response.status_code == 200, response.text
+        draft = response.json()
+        assert draft["summary"] == draft["generated_fields"]["summary"]
+        assert planner.get(review).json()["resource_report"] is None
+
+        response = resource.post(f"{revised}/report/submit", json={
+            "version": draft["version"], "run_id": draft["analysis_reference"]["run_id"],
+        })
+        assert response.status_code == 200, response.text
+        assert planner.get(review).json()["resource_report"] == response.json()
+        assert planner.get(f"{revised}/assessment").json()["analysis"]["run_id"] == draft["analysis_reference"]["run_id"]
+        assert resource.get(f"{original}/report").json()["status"] == "draft"
+    finally:
+        for session in (resource, engineering, planner):
+            session._client.close()

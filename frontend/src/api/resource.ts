@@ -60,6 +60,7 @@ export type Decision = {
   selected_scenario: string | null; analysis_run_id?: number | null; created_at: string; conditions: string[]; brief?: string | null
 }
 export type Ecr = {
+  engineering_reply?: string
   id: number; title: string; reason: string; change_type: string; old_part_id: number; new_part_id: number
   proposed_effective_date: string; requester: string; priority: string; status: string; revision: number; updated_at: string
   affected_products?: string[]; expected_benefit?: string | null; customer_or_market_basis?: string | null

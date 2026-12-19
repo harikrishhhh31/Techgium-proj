@@ -7,6 +7,7 @@ from app.db.initialize import initialize_database
 from app.api.resource_assessment import assessment_context, prepare, return_query
 from app.api.seed_resource_assessments import AUTHOR
 from app.modules.change import api as change
+from app.modules.planner import api as planner
 from fastapi import HTTPException
 from app.modules.auth.models import AuthUser
 from app.modules.auth.seed_local import DEFAULT_DEMO_ACCOUNTS
@@ -65,8 +66,17 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
             with pytest.raises(HTTPException) as repeated:
                 return_query(eid, revision, db, actor, "Repeated query")
             assert repeated.value.status_code == 409
-            resubmitted = change.update_ecr_status(eid, change.Status.SUBMITTED, db=db, actor=AUTHOR)
+            resubmitted = change.reply(eid, revision, db, AUTHOR, "The proposed date is fixed.")
             assert resubmitted["revision"] == revision + 1
-            assert prepare(eid, revision + 1, db, actor)["generated_fields"]["summary"]
+            assert next(r for r in change.resource_queue(db) if r["id"] == eid)["engineering_reply"] == "The proposed date is fixed."
+            revised = prepare(eid, revision + 1, db, actor)
+            assert revised["generated_fields"]["summary"]
+            assert planner.review(eid, db)["resource_report"] is None
+            run_id = revised["analysis_reference"]["run_id"]
+            context = assessment_context(eid, revision + 1, db=db, run_id=run_id)
+            finalized = resource.submit_report(eid, revision + 1, actor["sub"], db=db,
+                                               expected_version=revised["version"], context=context)
+            assert planner.review(eid, db)["resource_report"] == finalized
+            assert prepare(eid, revision + 1, db, actor) == finalized
     finally:
         engine.dispose()

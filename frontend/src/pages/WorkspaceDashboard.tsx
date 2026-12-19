@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { RoleHandoff } from './resource/RoleHandoff'
 import { api } from '../api/client'
 import type { WorkspaceRole } from '../api/client'
 
@@ -80,6 +81,7 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
   return (
     <section className="space-y-5" aria-labelledby="workspace-title">
       <h2 id="workspace-title" className="text-xl font-semibold">{workspace.title}</h2>
+      {role !== 'resource_manager' && <RoleHandoff engineering={role === 'change_manager'} />}
       {unavailable && <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>}
       {metrics === null && !unavailable && <p role="status" className="text-sm text-slate-600">Loading workspace figures…</p>}
       {metrics && (

@@ -203,6 +203,10 @@ def list_revisions(ecr_id: int, *, db: Session, actor: Actor) -> list[dict]:
 
 def list_feedback(ecr_id: int, *, db: Session, actor: Actor) -> list[dict]:
     _readable_ecr(db, ecr_id, actor)
+    return feedback_history(ecr_id, db)
+
+
+def feedback_history(ecr_id: int, db: Session) -> list[dict]:
     rows = db.scalars(select(ECRFeedback).where(ECRFeedback.ecr_id == ecr_id).order_by(ECRFeedback.id))
     return [
         {

@@ -247,6 +247,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
         ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
       ]} /></Panel>
       <Panel title="Next step">
+        {item.engineering_reply && <p className="mb-3">Engineering reply: {item.engineering_reply}</p>}
         {item.status === 'returned' ? <p>Awaiting clarification from Engineering.</p> : item.report?.status === 'submitted' || analysis
           ? <Link className={primary} to={ecrHref(item.id, 'report')}>{item.report?.status === 'submitted' ? 'View submitted report' : 'Review assessment'}</Link>
           : item.report?.ready_for_analysis

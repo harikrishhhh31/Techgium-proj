@@ -23,7 +23,7 @@ def _data(report: ResourceReport) -> dict:
         **report.data,
         "ecr_id": report.ecr_id, "revision": report.revision, "status": report.status,
         "ready_for_analysis": report.ready_for_analysis, "updated_by": report.updated_by,
-        "updated_at": report.updated_at, "version": report.version,
+        "updated_at": report.updated_at.replace(tzinfo=timezone.utc), "version": report.version,
     }
 
 
