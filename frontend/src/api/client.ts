@@ -67,6 +67,7 @@ export const api = {
   },
   get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
   put: <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
+  delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
   upload: <T>(path: string, file: File, mapping?: Record<string, string>) => {
     const body = new FormData();
     body.append('file', file);

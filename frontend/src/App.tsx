@@ -78,6 +78,10 @@ function MainApp() {
     </Routes>
   }
 
+  const visibleNav = workspace === 'change_manager'
+    ? nav.filter(n => n.to === '/change-control')
+    : nav
+
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
       <aside className="w-64 bg-brand-900 text-white flex flex-col">
@@ -87,7 +91,7 @@ function MainApp() {
           <div className="text-xs text-blue-200 mt-2">AI-driven material & sourcing decisions</div>
         </div>
         <nav className="p-3 space-y-1 flex-1">
-          {(workspace ? [{ to: '/', label: workspaces[workspace].title }, ...nav] : nav).map(n => (
+          {(workspace ? [{ to: '/', label: workspaces[workspace].title }, ...visibleNav] : visibleNav).map(n => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}
               className={({isActive}) => `block px-3 py-2 rounded-md text-sm ${isActive ? 'bg-white/15 text-white' : 'text-blue-100 hover:bg-white/10'}`}>
               {n.label}
