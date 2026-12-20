@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { datasets, errorMessage, resource, uploadHistory } from '../../api/resource'
 import type { Analysis, Assessment, Conflict, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
+import { API_BASE } from '../../api/client'
 import { analysisStatus, queueStage } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { DecisionView } from './History'
@@ -307,7 +308,18 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
             ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Risk notes', item.risk_notes?.trim() || 'No risk notes provided.'], ['Attachments', item.attachments?.join('\n') || 'None listed'],
+            ['Affected products', item.affected_products?.join(', ')],
+            ['Expected benefit', item.expected_benefit],
+            ['Customer or market basis', item.customer_or_market_basis],
+            ['Preferred option', item.preferred_option],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ['Risk notes', item.risk_notes?.trim() || 'No risk notes provided.'],
+            ['Attachments', item.attachments?.length
+              ? <span className="flex flex-col gap-1">{item.attachments.map((name, index) =>
+                  <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
+                    href={`${API_BASE}/change-control/ecrs/${item.id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</span>
+              : 'None listed'],
           ]} />
         </div>
         {item.engineering_reply && <p className="mt-4 break-words text-sm">Engineering reply: {item.engineering_reply}</p>}

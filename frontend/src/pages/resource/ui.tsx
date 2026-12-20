@@ -34,6 +34,9 @@ const icons: Record<string, string> = {
   logout: 'M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4',
   menu: 'M3 5h18M3 12h18M3 19h18', search: 'M15 15l5 5m-3-9a6 6 0 1 1-12 0 6 6 0 0 1 12 0',
   chevron: 'm9 6 6 6-6 6', upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16',
+  plus: 'M12 5v14M5 12h14', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8',
+  feedback: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM9 10h6M9 14h3',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
 }
 export function Icon({ name, className = 'h-4 w-4' }: { name: string; className?: string }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}
