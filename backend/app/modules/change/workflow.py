@@ -173,6 +173,16 @@ def edit_ecr(ecr_id: int, payload: dict, *, db: Session, actor: Actor) -> dict:
     return _finish(db, ecr, actor, "ecr.edited", warnings)
 
 
+def attach_ecr(ecr_id: int, attachment: str, *, db: Session, actor: Actor) -> dict:
+    """Add an attachment reference without changing status or revision."""
+    ecr = _find_ecr(db, ecr_id)
+    _require_role(actor, "change_manager")
+    fields = parse_fields({**ecr.fields, "attachments": [*(ecr.fields.get("attachments") or []), attachment]})
+    ecr.fields = fields.model_dump(mode="json")
+    ecr.updated_at = utc_now()
+    return _finish(db, ecr, actor, "ecr.attachment_added", [], attachment=attachment)
+
+
 def update_ecr_status(
     ecr_id: int, status: Status, *, db: Session, actor: Actor, comment: str | None = None,
     commit: bool = True, expected_revision: int | None = None,

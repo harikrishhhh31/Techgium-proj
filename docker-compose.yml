@@ -5,6 +5,7 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       - DATABASE_URL=sqlite:////data/techgium.db
+      - JUSTIFICATION_DIR=/data/justifications
       - CORS_ORIGINS=http://localhost:8080,http://localhost:5173
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_MODEL=${OPENAI_MODEL:-}

@@ -1,7 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from datetime import date
+from datetime import date, datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+from app.core.config import settings
 from app.db.session import get_db
 from app.modules.auth.api import require_role
 from app.models.models import (
@@ -98,6 +102,21 @@ def list_constraints(db: Session = Depends(get_db)):
     } for c in rows]
 
 # ECRs
+JUSTIFICATION_MAX_BYTES = 20 * 1024 * 1024
+
+def _justification_root() -> Path:
+    return Path(settings.JUSTIFICATION_DIR).resolve()
+
+def _justification_file(ecr: EngineeringChangeRequest) -> Optional[Path]:
+    relative = (ecr.extracted_data or {}).get('justification_path')
+    if not relative:
+        return None
+    root = _justification_root()
+    path = (root / relative).resolve()
+    if root not in path.parents:  # never serve outside the justification folder
+        return None
+    return path if path.is_file() else None
+
 def _ecr_to_dict(ecr: EngineeringChangeRequest):
     return {
         'id': ecr.id, 'ecr_number': ecr.ecr_number, 'title': ecr.title, 'description': ecr.description,
@@ -108,6 +127,8 @@ def _ecr_to_dict(ecr: EngineeringChangeRequest):
         'reason': ecr.reason, 'status': ecr.status, 'requested_by': ecr.requested_by,
         'priority': (ecr.extracted_data or {}).get('priority', 'Medium'),
         'risk_notes': (ecr.extracted_data or {}).get('risk_notes'),
+        'justification_path': (ecr.extracted_data or {}).get('justification_path'),
+        'justification_name': (ecr.extracted_data or {}).get('justification_name'),
         'created_at': ecr.created_at.isoformat() if ecr.created_at else None,
         'extracted_data': ecr.extracted_data
     }
@@ -245,6 +266,62 @@ def update_ecr(ecr_id: int, payload: ECRUpdate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(ecr)
     return _ecr_to_dict(ecr)
+
+
+@router.post(
+    '/ecrs/{ecr_id}/justification',
+    summary="Attach a justification report (PDF) to an ECR",
+    tags=['change-management'],
+    dependencies=[Depends(require_role('change_manager'))],
+)
+async def upload_justification(ecr_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    ecr = db.get(EngineeringChangeRequest, ecr_id)
+    if not ecr:
+        raise HTTPException(404, 'ECR not found')
+    data = await file.read(JUSTIFICATION_MAX_BYTES + 1)
+    if len(data) > JUSTIFICATION_MAX_BYTES:
+        raise HTTPException(413, 'Attachment must be 20 MB or smaller')
+    if not data.startswith(b'%PDF-'):
+        raise HTTPException(422, 'Attachment must be a PDF file')
+    root = _justification_root()
+    directory = root / ecr.ecr_number
+    directory.mkdir(parents=True, exist_ok=True)
+    # Append-only, server-generated name: no overwrites and no path traversal from the uploaded name.
+    target = directory / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{uuid4().hex[:8]}.pdf"
+    target.write_bytes(data)
+    ecr.extracted_data = {
+        **(ecr.extracted_data or {}),
+        'justification_path': target.relative_to(root).as_posix(),
+        'justification_name': Path(file.filename or 'justification.pdf').name,
+    }
+    db.commit()
+    db.refresh(ecr)
+    result = _ecr_to_dict(ecr)
+    module_id = (ecr.extracted_data or {}).get('module_ecr_id')
+    if module_id:
+        try:
+            from app.modules.change import workflow as change_workflow
+            change_workflow.attach_ecr(module_id, target.relative_to(root).as_posix(), db=db,
+                                      actor={"sub": ecr.requested_by or "change_manager", "roles": ["change_manager"]})
+        except Exception:
+            pass
+    return result
+
+
+@router.get(
+    '/ecrs/{ecr_id}/justification',
+    summary="Download the justification report attached to an ECR",
+    tags=['change-management'],
+)
+def download_justification(ecr_id: int, db: Session = Depends(get_db)):
+    ecr = db.get(EngineeringChangeRequest, ecr_id)
+    if not ecr:
+        raise HTTPException(404, 'ECR not found')
+    path = _justification_file(ecr)
+    if not path:
+        raise HTTPException(404, 'No attachment uploaded')
+    filename = (ecr.extracted_data or {}).get('justification_name') or path.name
+    return FileResponse(path, media_type='application/pdf', filename=filename)
 
 
 @router.post(

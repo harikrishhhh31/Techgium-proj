@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, API_BASE } from '../api/client'
 import { StatusBadge } from './Dashboard'
+import { ExtractionPanel, mergeExtractedFields } from './ecrExtraction'
 
 export default function ECRDetail() {
   const { id } = useParams()
@@ -13,6 +14,11 @@ export default function ECRDetail() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [justification, setJustification] = useState<File | null>(null)
+  const justificationInput = useRef<HTMLInputElement>(null)
+  const [extractText, setExtractText] = useState('')
+  const [extracting, setExtracting] = useState(false)
+  const [extracted, setExtracted] = useState<any>(null)
   const [form, setForm] = useState({
     title: '', description: '', old_part_number: '', new_part_number: '',
     effective_date: '', reason: '', priority: 'Medium', risk_notes: '', requested_by: 'Change Control'
@@ -30,7 +36,7 @@ export default function ECRDetail() {
         new_part_number: e.new_part_number || '',
         effective_date: e.effective_date || '',
         reason: e.reason || '',
-        priority: e.priority || 'Medium',
+        priority: e.priority || '',
         risk_notes: e.risk_notes || '',
         requested_by: e.requested_by || 'Change Control',
       })
@@ -39,8 +45,17 @@ export default function ECRDetail() {
   }
   useEffect(() => { load() }, [ecrId])
 
+  const hasEmptyFields = () => {
+    const empty = Object.entries(form).filter(([, value]) => !value.trim()).map(([key]) => key)
+    if (empty.length) { setError(`Fill every field before saving the ECR: ${empty.join(', ')}.`); return true }
+    if (!justification && !ecr?.justification_path) { setError('Attach the PDF before saving the ECR.'); return true }
+    return false
+  }
+
   const save = async () => {
-    setSaving(true); setError(null); setMsg(null)
+    setError(null); setMsg(null)
+    if (hasEmptyFields()) return
+    setSaving(true)
     try {
       const updated = await api.put<any>(`/ecrs/${ecrId}`, {
         ...form,
@@ -55,7 +70,9 @@ export default function ECRDetail() {
   }
 
   const submitDraft = async () => {
-    setSaving(true); setError(null); setMsg(null)
+    setError(null); setMsg(null)
+    if (hasEmptyFields()) return
+    setSaving(true)
     try {
       await api.put(`/ecrs/${ecrId}`, {
         ...form,
@@ -74,6 +91,29 @@ export default function ECRDetail() {
       await api.delete(`/ecrs/${ecrId}`)
       navigate('/my-ecrs')
     } catch (err: any) { setError(err.message) }
+  }
+
+  const uploadJustification = async () => {
+    if (!justification) return
+    setSaving(true); setError(null); setMsg(null)
+    try {
+      const updated = await api.upload<any>(`/ecrs/${ecrId}/justification`, justification)
+      setEcr(updated)
+      setJustification(null)
+      if (justificationInput.current) justificationInput.current.value = ''
+      setMsg('Attachment uploaded.')
+    } catch (err: any) { setError(err.message) }
+    finally { setSaving(false) }
+  }
+
+  const doExtract = async () => {
+    setExtracting(true); setError(null); setMsg(null)
+    try {
+      const res = await api.post<any>('/ecrs/extract', { text: extractText })
+      setExtracted(res)
+      setForm(f => mergeExtractedFields(f, res, parts, extractText))
+      setMsg(res.validation?.valid ? 'Extraction succeeded. Review the filled fields.' : 'Extraction completed with validation issues. Review the filled fields.')
+    } catch (err: any) { setError(err.message) } finally { setExtracting(false) }
   }
 
   if (loading) return <div className="text-slate-500">Loading ECR...</div>
@@ -102,7 +142,10 @@ export default function ECRDetail() {
       {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
       {msg && <div className="bg-green-50 text-green-700 p-3 rounded border">{msg}</div>}
 
-      <div className="bg-white border rounded-lg p-4">
+      <div className={`grid grid-cols-1 gap-6 ${isDraft ? 'xl:grid-cols-2' : ''}`}>
+        {isDraft && <ExtractionPanel text={extractText} onTextChange={setExtractText} onExtract={doExtract} extracting={extracting} extracted={extracted} />}
+
+        <div className="bg-white border rounded-lg p-4">
         <h3 className="font-semibold mb-3">ECR Details</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
           <label className="block md:col-span-2">
@@ -127,6 +170,7 @@ export default function ECRDetail() {
           <label className="block">
             <span className="block text-slate-600 mb-1">Priority</span>
             <select className="w-full border rounded p-2" value={form.priority} disabled={!isDraft} onChange={e => setForm({ ...form, priority: e.target.value })}>
+              <option value="">Select priority</option>
               {['Low', 'Medium', 'High', 'Critical'].map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
@@ -146,8 +190,26 @@ export default function ECRDetail() {
             <span className="block text-slate-600 mb-1">Risk notes</span>
             <textarea className="w-full border rounded p-2 min-h-[80px]" value={form.risk_notes} disabled={!isDraft} onChange={e => setForm({ ...form, risk_notes: e.target.value })} />
           </label>
+          <div className="block md:col-span-2 space-y-2">
+            <span className="block text-slate-600">Attachment</span>
+            {ecr?.justification_path ? (
+              <a href={`${API_BASE}/ecrs/${ecrId}/justification`} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline">
+                View {ecr.justification_name || 'attachment'} (PDF)
+              </a>
+            ) : <span className="text-slate-500">No attachment uploaded.</span>}
+            {isDraft && (
+              <div className="flex flex-wrap items-center gap-3">
+                <input ref={justificationInput} type="file" accept="application/pdf,.pdf" className="border rounded p-2"
+                  onChange={e => setJustification(e.target.files?.[0] ?? null)} />
+                <button type="button" onClick={uploadJustification} disabled={!justification || saving} className="px-4 py-2 border border-slate-300 text-slate-700 rounded hover:bg-slate-50 disabled:opacity-50">
+                  Attach PDF
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         {!isDraft && <p className="mt-4 text-sm text-slate-500">This ECR has been submitted and can no longer be edited here.</p>}
+        </div>
       </div>
     </div>
   )

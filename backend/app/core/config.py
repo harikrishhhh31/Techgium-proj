@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000,http://localhost:8080"
     PLANNING_CURRENCY: Optional[str] = None
+    JUSTIFICATION_DIR: str = "./justifications"
     ENV: str = "development"
 
     class Config:

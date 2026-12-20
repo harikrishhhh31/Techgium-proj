@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, useParams, useSearchParams } from 'react-route
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { datasets, errorMessage, resource, uploadHistory } from '../../api/resource'
 import type { Analysis, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
+import { API_BASE } from '../../api/client'
 import { analysisStatus, queueStage } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { DecisionView } from './History'
@@ -244,7 +245,12 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
         ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
         ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
         ['Expected benefit', item.expected_benefit], ['Customer or market basis', item.customer_or_market_basis],
-        ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
+        ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes],
+        ['Attachments', item.attachments?.length
+          ? <span className="flex flex-col gap-1">{item.attachments.map((name, index) =>
+              <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
+                href={`${API_BASE}/change-control/ecrs/${item.id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</span>
+          : 'None listed'],
       ]} /></Panel>
       <Panel title="Next step">
         {item.engineering_reply && <p className="mb-3">Engineering reply: {item.engineering_reply}</p>}

@@ -28,7 +28,6 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
         { label: 'With resource', value: ecrs.filter(ecr => ['submitted', 'with resource', 'with_resource'].includes(norm(ecr.status))).length },
         { label: 'With planner', value: ecrs.filter(ecr => ['under_review', 'with planner', 'with_planner', 'held'].includes(norm(ecr.status))).length },
         { label: 'Returned', value: ecrs.filter(ecr => norm(ecr.status) === 'returned').length },
-        { label: 'Decided', value: ecrs.filter(ecr => ['approved', 'approved_with_conditions', 'approved with conditions', 'rejected'].includes(norm(ecr.status))).length },
       ]
     },
   },
@@ -83,10 +82,22 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
     return () => controller.abort()
   }, [workspace])
 
+  const links = (
+    <div className="flex flex-wrap gap-3">
+      {workspace.links.map(link => (
+        <Link key={link.to} to={link.to} className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
+          <Icon name={link.icon} className="h-4 w-4" />
+          {link.label}
+        </Link>
+      ))}
+    </div>
+  )
+
   return (
     <section className="space-y-5" aria-labelledby="workspace-title">
       <h2 id="workspace-title" className="text-xl font-semibold">{workspace.title}</h2>
-      {role !== 'resource_manager' && <RoleHandoff engineering={role === 'change_manager'} />}
+      {role === 'change_manager' && links}
+      {role === 'planner' && <RoleHandoff engineering={false} />}
       {unavailable && <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>}
       {metrics === null && !unavailable && <p role="status" className="text-sm text-slate-600">Loading workspace figures…</p>}
       {metrics && (
@@ -99,14 +110,7 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
           ))}
         </dl>
       )}
-      <div className="flex flex-wrap gap-3">
-        {workspace.links.map(link => (
-          <Link key={link.to} to={link.to} className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
-            <Icon name={link.icon} className="h-4 w-4" />
-            {link.label}
-          </Link>
-        ))}
-      </div>
+      {role !== 'change_manager' && links}
     </section>
   )
 }
