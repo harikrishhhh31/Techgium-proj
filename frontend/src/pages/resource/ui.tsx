@@ -217,8 +217,8 @@ export function EcrLink({ id, tab }: { id: number; tab?: string }) {
   return <Link className={linkStyle} to={ecrHref(id, tab)}>ECR-{id}</Link>
 }
 
-export function DetailGrid({ pairs }: { pairs: [string, ReactNode][] }) {
-  return <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+export function DetailGrid({ pairs, columns = 'sm:grid-cols-2 xl:grid-cols-3' }: { pairs: [string, ReactNode][]; columns?: string }) {
+  return <dl className={`grid gap-x-4 gap-y-3 ${columns}`}>
     {pairs.map(([key, value]) => <div key={key} className="min-w-0 break-words"><dt className="text-xs font-medium text-slate-500">{key}</dt>
       <dd className="mt-1 whitespace-pre-wrap text-sm">{value ?? '—'}</dd></div>)}
   </dl>

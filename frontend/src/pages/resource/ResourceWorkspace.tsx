@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../../api/client'
@@ -116,8 +116,12 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
   const [jobs, setJobs] = useState<Record<number, AnalysisJob>>({})
   const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
+  const workspaceScroll = useRef<HTMLDivElement>(null)
   const header = useNavigationTitle(location.pathname)
   const refresh = () => setRefreshKey(value => value + 1)
+  useEffect(() => {
+    if (location.pathname.startsWith(resourcePath + '/ecrs/')) workspaceScroll.current?.scrollTo(0, 0)
+  }, [location.pathname])
   useEffect(() => {
     const controller = new AbortController()
     setFailure('')
@@ -200,7 +204,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
           onClick={() => void logout()}><Icon name="logout" />{!collapsed && (signingOut ? 'Signing out…' : 'Logout')}</button>
       </div>
     </aside>
-    <div className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={workspaceScroll} className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">

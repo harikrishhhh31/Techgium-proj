@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, Responsiv
 import type { Assessment, Row } from '../../api/resource'
 import { Badge, DetailGrid, Empty, Table, date, human, input, number } from './ui'
 
-export const assessmentTabs = ['Overview', 'BOM Impact', 'Stock Exposure', 'Purchase Orders', 'Demand & Shortage',
+export const assessmentTabs = ['BOM Impact', 'Stock Exposure', 'Purchase Orders', 'Demand & Shortage',
   'Supplier & Lead Time', 'Constraint Conflicts', 'Cost Impact', 'Stock Disposal', 'Summary'] as const
 export type AssessmentTab = typeof assessmentTabs[number]
 export const finance = 'Awaiting finance input'
@@ -21,6 +21,48 @@ function Rows({ rows, fields, detail }: { rows: Row[]; fields: string[]; detail?
         ? entry => <Badge value={String(entry.row[field] ?? unavailable)} /> : undefined }))} details={detail && (entry => detail(entry.row))} />
 }
 
+function assessmentMoney(value: number | null | undefined, currency: Assessment['currency']) {
+  if (value == null) return finance
+  return currency && /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value)
+    : `${number(value)} (currency unspecified)`
+}
+
+function inventoryTotals(inventory: Row[], part: string) {
+  const rows = inventory.filter(row => row.part_number === part)
+  if (!rows.length) return null
+  const total = (field: string) => rows.reduce((sum, row) => sum + Number(row[field]), 0)
+  const on_hand = total('on_hand')
+  const reserved = total('reserved')
+  return { on_hand, reserved, available: on_hand - reserved, safety: total('safety_stock') }
+}
+
+export function DatedStockEvidence({ evidence }: { evidence: Assessment }) {
+  const { analysis, currency, dated_balances: balances, ecr, inventory, parts, prices } = evidence
+  return <div className="space-y-4">
+    {balances?.length ? <>
+      <div className="h-56" role="img" aria-label="Stock balances by receipt and demand date. The values are available below.">
+        <ResponsiveContainer><LineChart data={balances.map(point => ({ ...point, day: Date.parse(point.date) }))}>
+          <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" type="number" domain={['dataMin', 'dataMax']} tickFormatter={value => new Date(value).toISOString().slice(5, 10)} />
+          <YAxis /><Tooltip labelFormatter={value => new Date(Number(value)).toISOString().slice(0, 10)} />
+          <ReferenceLine y={0} /><ReferenceLine x={Date.parse(ecr.proposed_effective_date)} label="Cutover" />
+          <Line type="stepAfter" dataKey="old_balance" name={String(parts[0]?.part_number ?? 'Old part')} stroke="#475569" />
+          <Line type="stepAfter" dataKey="new_balance" name={String(parts[1]?.part_number ?? 'New part')} stroke="#2563eb" />
+        </LineChart></ResponsiveContainer>
+      </div>
+      <details><summary className="cursor-pointer">Inspect dated quantities</summary><Rows rows={balances} fields={['date', 'old_balance', 'new_balance', 'new_shortage', 'new_buffer_gap']} /></details>
+    </> : <Empty>No dated stock balances are available for this run.</Empty>}
+    <DetailGrid pairs={[[ 'Affected assemblies', number(analysis?.affected_assemblies.length) ]]} />
+    <Rows fields={['part_number', 'name', 'category', 'unit_price', 'available_stock']} rows={parts.flatMap(part => {
+      if (!part) return []
+      const partNumber = String(part.part_number)
+      const price = prices.find(row => row.part_number === partNumber)?.unit_price
+      return [{ ...part, unit_price: assessmentMoney(typeof price === 'number' ? price : null, currency),
+        available_stock: inventoryTotals(inventory, partNumber)?.available ?? null }]
+    })} />
+  </div>
+}
+
 export function AssessmentEvidence({ evidence, tab, interactive = true }: {
   evidence: Assessment; tab: AssessmentTab; interactive?: boolean
 }) {
@@ -30,16 +72,8 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
   const partNumbers = parts.map(part => String(part?.part_number ?? ''))
   const prices = partNumbers.map(part => evidence.prices.find(row => row.part_number === part)?.unit_price)
     .map(value => typeof value === 'number' ? value : null)
-  const formatMoney = (value: number | null | undefined) => value == null ? finance :
-    evidence.currency && /^[A-Z]{3}$/.test(evidence.currency)
-      ? new Intl.NumberFormat(undefined, { style: 'currency', currency: evidence.currency }).format(value)
-      : `${number(value)} (currency unspecified)`
-  const stock = partNumbers.map(part => {
-    const rows = inventory.filter(row => row.part_number === part)
-    const total = (field: string) => rows.reduce((sum, row) => sum + Number(row[field]), 0)
-    return rows.length ? { on_hand: total('on_hand'), reserved: total('reserved'),
-      available: total('on_hand') - total('reserved'), safety: total('safety_stock') } : null
-  })
+  const formatMoney = (value: number | null | undefined) => assessmentMoney(value, evidence.currency)
+  const stock = partNumbers.map(part => inventoryTotals(inventory, part))
   const projection = run?.projection ?? []
   const final = projection[projection.length - 1]
   const demand = (column: 'old_demand' | 'new_demand') => projection.length
@@ -50,31 +84,6 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
   const oldExposure = run?.exposure.old_obsolete_quantity
   const exposureValue = run?.exposure.old_obsolete_value
 
-  if (tab === 'Overview') return <div className="space-y-4">
-    {!!evidence.dated_balances?.length && <section>
-      <h3 className="font-semibold">Usable stock after dated receipts and demand</h3>
-      <div className="h-56" role="img" aria-label="Projected balances in units. The values are available below.">
-        <ResponsiveContainer><LineChart data={evidence.dated_balances.map(point => ({ ...point, day: Date.parse(point.date) }))}>
-          <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" type="number" domain={['dataMin', 'dataMax']} tickFormatter={value => new Date(value).toISOString().slice(5, 10)} />
-          <YAxis /><Tooltip labelFormatter={value => new Date(Number(value)).toISOString().slice(0, 10)} />
-          <ReferenceLine y={0} /><ReferenceLine x={Date.parse(ecr.proposed_effective_date)} label="Cutover" />
-          <Line type="stepAfter" dataKey="old_balance" name={partNumbers[0]} stroke="#475569" />
-          <Line type="stepAfter" dataKey="new_balance" name={partNumbers[1]} stroke="#2563eb" />
-        </LineChart></ResponsiveContainer>
-      </div>
-      <details><summary>Inspect dated quantities</summary><Rows rows={evidence.dated_balances} fields={['date', 'old_balance', 'new_balance', 'new_shortage', 'new_buffer_gap']} /></details>
-    </section>}
-    <DetailGrid pairs={[
-      ['ECR', `ECR-${ecr.id} · Revision ${ecr.revision}`], ['Title', ecr.title], ['Requester', ecr.requester],
-      ['Reason', ecr.reason], ['Change type', ecr.change_type], ['ECM priority', <Badge value={ecr.priority} />],
-      ['Proposed effective date', date(ecr.proposed_effective_date)], ['ECR status', human(ecr.status)],
-      ['Affected assemblies', number(run?.affected_assemblies.length)], ['Old-part exposure', number(oldExposure)],
-      ['New-part shortage', number(run?.new_shortage_quantity)], ['Material value at risk', formatMoney(exposureValue)],
-      ['Conflicts', number(run?.conflicts.length)],
-    ]} />
-    <Rows fields={['part_number', 'name', 'category', 'unit_price', 'available_stock']} rows={parts.flatMap((part, i) => part
-      ? [{ ...part, unit_price: formatMoney(prices[i]), available_stock: stock[i]?.available ?? null }] : [])} />
-  </div>
   if (tab === 'BOM Impact') {
     const rows: Row[] = evidence.bom.map(row => ({ ...row, parent_name: evidence.part_names[String(row.parent_part)],
       component_name: evidence.part_names[String(row.component_part)] }))

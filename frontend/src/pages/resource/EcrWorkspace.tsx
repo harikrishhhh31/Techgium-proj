@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
-import { Link, Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom'
-import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useEffect, useRef, useState } from 'react'
+import { Link, Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { datasets, errorMessage, resource, uploadHistory } from '../../api/resource'
-import type { Analysis, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
+import type { Analysis, Assessment, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
 import { analysisStatus, queueStage } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { DecisionView } from './History'
 import { HistoricalReport, ReportEditor } from './Reports'
+import { DatedStockEvidence } from './AssessmentEvidence'
 import { Badge, DetailGrid, Dialog, EcrLink, Empty, ErrorBox, Field, Loading, Panel, Table, button, date, ecrHref, human, input, linkStyle, money, number, primary, resourcePath } from './ui'
 import type { Column } from './ui'
 
@@ -35,20 +35,49 @@ export function AnalysisList({ overview, jobs }: { overview: Overview; jobs: Rec
     <Table rows={rows} columns={columns} getKey={x => x.id} empty="No analysis candidates match this search." /></Panel>
 }
 
-function Impact({ analysis, item, prices, stock, schedules, status }: {
+function ImpactStockPanel({ id, revision, analysis, status, refresh }: {
+  id: number; revision: number; analysis: Analysis; status: string; refresh: () => void
+}) {
+  const [evidence, setEvidence] = useState<Assessment | null>(null)
+  const [failure, setFailure] = useState('')
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setEvidence(null)
+    setFailure('')
+    resource.assessment(id, revision, controller.signal).then(value => {
+      if (!controller.signal.aborted) setEvidence(value)
+    }, error => {
+      if (!controller.signal.aborted) setFailure(errorMessage(error))
+    })
+    return () => controller.abort()
+  }, [id, revision, retry])
+
+  return <Panel title="Usable stock after dated receipts and demand" action={<Badge value={status} />}>
+    <p className="mb-2 text-sm text-slate-600">Run {analysis.run_id} · {date(analysis.created_at, true)} · Effective {date(analysis.proposed_effective_date)}</p>
+    <p className="mb-3 text-sm text-slate-600">Uses recorded demand and open PO receipts on their scheduled dates.</p>
+    {failure ? <ErrorBox text={failure} retry={() => setRetry(value => value + 1)} />
+      : !evidence ? <Loading label="Loading dated stock evidence" />
+      : !evidence.analysis ? <Empty>No dated stock evidence is available for this run.</Empty>
+      : evidence.analysis.run_id !== analysis.run_id ? <ErrorBox text="The dated stock evidence is for a different analysis run. Refresh the analysis to continue."
+        retry={() => { setRetry(value => value + 1); refresh() }} />
+      : <DatedStockEvidence evidence={evidence} />}
+  </Panel>
+}
+
+function Impact({ analysis, item, prices, stock, schedules, status, refresh }: {
   analysis: Analysis | null; item: WorkItem; prices: Row[]; stock: { on_hand: number; reserved: number }[];
-  schedules: Row[]; status: string
+  schedules: Row[]; status: string; refresh: () => void
 }) {
   if (!analysis) return <Panel title="Impact analysis" action={<Badge value={status} />}>
     <Empty action={<Link className={linkStyle} to={ecrHref(item.id, 'readiness')}>Review data readiness</Link>}>
-      {status === 'Ready for analysis' ? 'The revision is ready. Run analysis from the workspace header.'
+      {status === 'Ready for analysis' ? 'The revision is ready. Run analysis to continue.'
         : status === 'Processing' ? 'The analysis module is processing this revision.' : 'This revision has no stored analysis run.'}
     </Empty>
   </Panel>
   const oldPrice = prices.find(row => row.part_number === item.oldPart)?.unit_price
   const newPrice = prices.find(row => row.part_number === item.newPart)?.unit_price
   const firstNegative = analysis.projection.find(period => period.new_stock < 0)
-  const week = analysis.projection.find(period => period.effectivity)?.week
   const columns: Column<Analysis['projection'][number]>[] = [
     { id: 'week', label: 'Week', value: x => x.week, numeric: true },
     { id: 'start', label: 'Starts', value: x => x.starts, render: x => date(x.starts) },
@@ -57,18 +86,7 @@ function Impact({ analysis, item, prices, stock, schedules, status }: {
     { id: 'effective', label: 'Effectivity', value: x => x.effectivity ? 'Effective date' : '' },
   ]
   return <div className="space-y-4">
-    <Panel title="Stock projection" action={<Badge value={status} />}>
-      <p className="mb-2 text-sm text-slate-600">Run {analysis.run_id} · {date(analysis.created_at, true)} · Effective {date(analysis.proposed_effective_date)}</p>
-      <div className="h-64 min-w-0"><ResponsiveContainer width="100%" height="100%">
-        <LineChart data={analysis.projection}><CartesianGrid vertical={false} stroke="#e2e8f0" />
-          <XAxis type="number" dataKey="week" domain={['dataMin', 'dataMax']} tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} />
-          <Tooltip /><Legend /><ReferenceLine y={0} stroke="#94a3b8" />
-          {week && <ReferenceLine x={week} label="Effectivity" stroke="#92400e" strokeDasharray="4 4" />}
-          <Line type="monotone" dataKey="old_stock" name="Old-part stock" stroke="#1847a8" dot={false} isAnimationActive={false} />
-          <Line type="monotone" dataKey="new_stock" name="New-part stock" stroke="#0f766e" dot={false} isAnimationActive={false} />
-        </LineChart>
-      </ResponsiveContainer></div>
-    </Panel>
+    <ImpactStockPanel key={analysis.run_id} id={item.id} revision={item.revision} analysis={analysis} status={status} refresh={refresh} />
     <div className="grid gap-4 xl:grid-cols-2">
       <Panel title="Stock exposure"><DetailGrid pairs={[
         ['Current old-part inventory', number(stock[0]?.on_hand)], ['Current reserved', number(stock[0]?.reserved)],
@@ -95,8 +113,11 @@ function Impact({ analysis, item, prices, stock, schedules, status }: {
         ['Stock disposal cost', 'Awaiting finance input'], ['PO cancellation or deferral cost', 'Awaiting finance input'],
       ]} /></Panel>
     </div>
-    <Panel title="Weekly netting"><Table rows={analysis.projection} columns={columns} getKey={row => row.week}
-      exportName={`ecr-${item.id}-projection.csv`} settings={false} /></Panel>
+    <Panel title="Weekly netting">
+      <p className="mb-3 text-sm text-slate-600">Uses the analysis demand forecast and shifts demand to the new part at cutover.</p>
+      <Table rows={analysis.projection} columns={columns} getKey={row => row.week}
+        exportName={`ecr-${item.id}-projection.csv`} settings={false} />
+    </Panel>
     <Panel title="Scenarios"><Table rows={analysis.scenarios} getKey={x => x.id} settings={false} columns={[
       { id: 'name', label: 'Scenario', value: x => `${x.id} · ${x.label}` }, { id: 'score', label: 'Score', value: x => x.score, numeric: true },
       { id: 'shortage', label: 'Shortage quantity', value: x => x.shortage_quantity, numeric: true },
@@ -119,6 +140,9 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
 }) {
   const { id, tab: routeTab = 'overview' } = useParams()
   const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const activePage = useRef<string | null>(null)
   const item = overview.items.find(row => row.id === Number(id))
   const stage = item && queueStage(item)
   const showDecisionTab = stage === 'submitted-to-planner' || stage === 'completed'
@@ -135,12 +159,26 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [reviewToastKey, setReviewToastKey] = useState('')
+  const [reachedReportKey, setReachedReportKey] = useState('')
   const [query, setQuery] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'ready' | 'analysis' | null>(null)
+
+  useEffect(() => {
+    if (!reviewToastKey) return
+    const timeout = window.setTimeout(() => setReviewToastKey(''), 5000)
+    return () => window.clearTimeout(timeout)
+  }, [reviewToastKey])
 
   const oldId = item?.old_part_id
   const newId = item?.new_part_id
   const revision = item?.revision
+  const pageKey = `${location.key}:${revision}`
+  useEffect(() => {
+    activePage.current = pageKey
+    return () => { activePage.current = null }
+  }, [pageKey])
+
   useEffect(() => {
     if (!oldId || !newId || !revision) return
     const controller = new AbortController()
@@ -176,7 +214,15 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     && (!rule.effective_until || rule.effective_until >= item.proposed_effective_date))
   const related = restrictions.filter(rule => rule.part_number === item.oldPart || rule.part_number === item.newPart)
   const allowed = !overview.demo && !busy
-  const markReady = allowed && readiness?.can_mark_ready
+  const returned = item.status === 'returned'
+  const submitted = item.report?.status === 'submitted'
+  const canEdit = !returned && !submitted && stage !== 'completed' && !overview.demo
+  const canAdvanceFromReadiness = submitted || (canEdit && allowed && readiness?.can_mark_ready)
+  const canAdvanceFromImpact = Boolean(analysis && (submitted || (canEdit && allowed && status === 'Completed')))
+  const progressKey = `ecm:report-reached:${JSON.stringify([subject, item.id, item.revision])}`
+  let reachedReport = reachedReportKey === progressKey
+  try { reachedReport ||= sessionStorage.getItem(progressKey) === '1' } catch { /* Keep progress in this view if storage is unavailable. */ }
+  const canSubmitFromOverview = reachedReport && stage !== 'pending-review' && canAdvanceFromImpact
   async function perform(action: 'review' | 'ready' | 'analysis', target: WorkItem) {
     if (!allowed) return
     setBusy(true); setError(''); setNotice(''); setConfirm(null)
@@ -184,10 +230,12 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
       if (action === 'review') {
         const result = await resource.startReview(target)
         onReviewStarted(target.id, target.revision, result.resource_review_started_at)
-        setNotice('Review started. This ECR is now In Progress.')
+        setReviewToastKey(`${target.id}:${target.revision}`)
+        if (activePage.current === pageKey) navigate(ecrHref(target.id, 'readiness'))
       } else if (action === 'ready') {
         onReport(await resource.ready(target))
         setNotice('Revision marked ready for analysis.')
+        if (activePage.current === pageKey) navigate(ecrHref(target.id, 'impact'))
       } else {
         setJob(target.id, 'Processing')
         await resource.analyze(target)
@@ -201,39 +249,25 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     } finally { setBusy(false) }
   }
 
-  let action
-  if (!item.report?.ready_for_analysis) {
-    action = <button className={primary} disabled={!markReady} onClick={() => setConfirm('ready')}
-      title={!markReady ? 'Resolve the backend readiness checks before proceeding' : undefined}>Mark ready for analysis</button>
-  } else if (!analysis || status === 'Outdated' || status === 'Failed') {
-    action = <button className={primary} disabled={!allowed || status === 'Processing'} onClick={() => setConfirm('analysis')}>
-      {status === 'Processing' ? 'Analysis processing…' : 'Run analysis'}</button>
-  } else if (item.report?.status === 'submitted') {
-    action = <div className="flex flex-col items-stretch gap-2">
-      <Link className={primary} to={ecrHref(item.id, 'report')}>View Resource report</Link>
-      <Link className={button} to={ecrHref(item.id, 'report') + '?preview=1'}>Preview report</Link>
-    </div>
-  } else {
-    action = <div className="flex flex-col items-stretch gap-2">
-      <Link className={primary} to={ecrHref(item.id, 'report') + '?submit=1'}>Submit to Planner</Link>
-      <Link className={button} to={ecrHref(item.id, 'report') + '?preview=1'}>Preview report</Link>
-    </div>
-  }
-
   if (tab === 'decision' && !showDecisionTab && !hasSelectedDecision) {
     return <Navigate to={ecrHref(item.id)} replace />
   }
 
   return <div className="space-y-4">
+    <div role="status" className="pointer-events-none fixed right-4 top-4 z-50 max-w-[calc(100%-2rem)]">
+      {reviewToastKey === `${item.id}:${item.revision}` && <p className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 shadow-lg">
+        Review started. This ECR is now In Progress.
+      </p>}
+    </div>
     <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start gap-3 p-4 sm:flex-nowrap">
+        <div className="min-w-0 basis-full sm:flex-1">
           <div className="flex flex-wrap items-center gap-2"><strong className="text-xs text-brand-700">ECR-{item.id} · Revision {item.revision}</strong>
             <Badge value={item.priority} /><Badge value={item.status} /></div>
-          <h2 className="mt-2 text-lg font-semibold">{item.title}</h2>
+          <h2 className="mt-2 break-words text-base font-semibold">{item.title}</h2>
           <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-slate-600"><span>{item.oldPart} → {item.newPart}</span>
             <span>Effective {date(item.proposed_effective_date)}</span><span>Requester: {item.requester}</span></p>
-        </div>{tab !== 'overview' && action}
+        </div>
       </div>
       <nav aria-label="ECR workspace" className="flex overflow-x-auto border-t border-slate-200 px-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         {Object.entries(tabs).filter(([key]) => key !== 'decision' || showDecisionTab).map(([key, label]) => <NavLink key={key} to={ecrHref(item.id, key)}
@@ -244,24 +278,34 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     {error && <ErrorBox text={error} />}
     {dataError && <ErrorBox text={dataError} retry={() => setReload(value => value + 1)} />}
     {tab === 'overview' && <>
-      <Panel title="Received from Engineering"><DetailGrid pairs={[
-        ['Reason for change', item.reason], ['Change type', item.change_type], ['ECM priority', <Badge value={item.priority} />],
-        ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
-        ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
-        ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
-      ]} /></Panel>
-      <Panel title="Next step">
-        {item.engineering_reply && <p className="mb-3">Engineering reply: {item.engineering_reply}</p>}
-        {stage === 'pending-review' ? <button type="button" className={primary} disabled={!allowed}
-          onClick={() => void perform('review', item)}>Start review</button>
-          : item.status === 'returned' ? <p>Awaiting clarification from Engineering.</p> : item.report?.status === 'submitted' || analysis
-          ? <Link className={primary} to={ecrHref(item.id, 'report')}>{item.report?.status === 'submitted' ? 'View submitted report' : 'Review assessment'}</Link>
-          : item.report?.ready_for_analysis
-            ? <Link className={primary} to={ecrHref(item.id, 'impact')}>Review impact analysis</Link>
-            : <Link className={primary} to={ecrHref(item.id, 'readiness')}>Check planning data</Link>}
+      <Panel title="Change details">
+        <div className="space-y-4">
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ['Reason for change', item.reason], ['Change type', item.change_type],
+          ]} />
+          <DetailGrid columns="md:grid-cols-3" pairs={[
+            ['ECM priority', <Badge value={item.priority} />],
+            ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
+            ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ['Risk notes', item.risk_notes?.trim() || 'No risk notes provided.'], ['Attachments', item.attachments?.join('\n') || 'None listed'],
+          ]} />
+        </div>
+        {item.engineering_reply && <p className="mt-4 break-words text-sm">Engineering reply: {item.engineering_reply}</p>}
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+          {canEdit && ['submitted', 'under_review'].includes(item.status) &&
+            <button type="button" className={button} onClick={() => setQuery('')}>Ask Engineering a question</button>}
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            {canEdit && <button type="button" className={button} disabled={!canSubmitFromOverview}
+              title={!reachedReport ? 'Reach the Resource Report through Next stage in Impact Analysis to enable submission' : undefined}
+              onClick={() => navigate(ecrHref(item.id, 'report') + '?submit=1')}>Submit to Planner</button>}
+            {returned ? <p className="text-sm">Awaiting clarification from Engineering.</p>
+              : <button type="button" className={primary} disabled={busy || (overview.demo && stage === 'pending-review')}
+                onClick={() => stage === 'pending-review' ? void perform('review', item) : navigate(ecrHref(item.id, 'readiness'))}>Next stage</button>}
+          </div>
+        </div>
       </Panel>
-      {!overview.demo && ['submitted', 'under_review'].includes(item.status) && item.report?.status !== 'submitted' &&
-        <button className={button} onClick={() => setQuery('')}>Ask Engineering a question</button>}
       {query !== null && <Dialog title="Return revision to Engineering" close={() => setQuery(null)}>
         <label>Question for ECM<textarea className="block w-full rounded border p-2" value={query} maxLength={10000} onChange={event => setQuery(event.target.value)} /></label>
         <button className={primary} disabled={busy || !query.trim()} onClick={async () => {
@@ -288,6 +332,11 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
             <td className="p-2"><Link className={linkStyle} to={`${resourcePath}/data/${kind}?ecr=${item.id}&q=${encodeURIComponent(missing[0]?.part_number ?? '')}`}>Open dataset</Link></td></tr>
         })}</tbody>
       </table></div>
+      <div className="mt-4 flex justify-end border-t border-slate-200 pt-4">
+        <button type="button" className={primary} disabled={!canAdvanceFromReadiness}
+          title={!canAdvanceFromReadiness ? 'Complete the required data checks before continuing' : undefined}
+          onClick={() => submitted || item.report?.ready_for_analysis ? navigate(ecrHref(item.id, 'impact')) : setConfirm('ready')}>Next stage</button>
+      </div>
     </Panel>}
     {tab === 'constraints' && <>
       <Panel title="Applicable planning constraints"><Table rows={constraints} settings={false}
@@ -306,7 +355,24 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
         ? <ul className="divide-y">{analysis.conflicts.map((conflict, index) => <li key={index} className="py-2 text-sm"><Badge value={conflict.severity} /> <span>{conflict.message}</span></li>)}</ul>
         : <Empty>{analysis ? 'No conflicts in the current analysis.' : 'Run analysis to check identified conflicts.'}</Empty>}</Panel>
     </>}
-    {tab === 'impact' && <Impact analysis={analysis} item={item} prices={prices} stock={stock} schedules={orders} status={status} />}
+    {tab === 'impact' && <>
+      <Impact analysis={analysis} item={item} prices={prices} stock={stock} schedules={orders} status={status} refresh={refresh} />
+      <div className="flex flex-wrap justify-end gap-2">
+        {canEdit && item.report?.ready_for_analysis && status !== 'Completed' &&
+          <button type="button" className={button} disabled={!allowed || status === 'Processing'} onClick={() => setConfirm('analysis')}>
+            {status === 'Processing' ? 'Analysis processing…' : analysis ? 'Re-run analysis' : 'Run analysis'}
+          </button>}
+        <button type="button" className={primary} disabled={!canAdvanceFromImpact}
+          title={!canAdvanceFromImpact ? 'Complete impact analysis before continuing' : undefined}
+          onClick={() => {
+            if (canEdit) {
+              setReachedReportKey(progressKey)
+              try { sessionStorage.setItem(progressKey, '1') } catch { /* Keep progress in this view if storage is unavailable. */ }
+            }
+            navigate(ecrHref(item.id, 'report'))
+          }}>Next stage</button>
+      </div>
+    </>}
     {tab === 'report' && (reportRevision > 0 && reportRevision !== item.revision
       ? <HistoricalReport key={`${item.id}-${reportRevision}`} id={item.id} revision={reportRevision} />
       : <ReportEditor key={`${item.id}-${item.revision}`} item={item} subject={subject} demo={overview.demo} onSaved={onReport} />)}

@@ -77,14 +77,8 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
       render: x => <Badge value={analysisStatus(x, overview, jobs[x.id])} /> },
     { id: 'report', label: 'Report', value: x => x.report?.status ?? 'Not started', render: x => <Badge value={x.report?.status ?? 'Not started'} /> },
     { id: 'action', label: 'Next step', fixed: true, value: x => ecrHref(x.id), render: x => {
-      const stage = queueStage(x)
-      const [tab, label] = stage === 'completed' ? ['decision', 'View decision']
-        : stage === 'submitted-to-planner' ? ['report', 'View report']
-        : stage === 'pending-review' ? ['overview', 'Open for review']
-        : x.status === 'returned' ? ['overview', 'View ECR']
-        : x.review.analysis ? ['report', 'Prepare report']
-        : x.report?.ready_for_analysis ? ['impact', 'Open analysis'] : ['readiness', 'Check data']
-      return <Link className={linkStyle + ' whitespace-nowrap'} aria-label={label + ' for ECR-' + x.id} to={ecrHref(x.id, tab)}>{label} →</Link>
+      const label = queueStage(x) === 'pending-review' ? 'Open for review' : 'View ECR'
+      return <Link className={linkStyle + ' whitespace-nowrap'} aria-label={label + ' for ECR-' + x.id} to={ecrHref(x.id)}>{label} →</Link>
     } },
   ]
   const field = (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
