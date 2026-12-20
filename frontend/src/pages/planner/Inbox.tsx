@@ -65,7 +65,10 @@ export default function Inbox({ onOpen }: { onOpen: (ecrId: number) => void }) {
           <option value="medium">Medium</option><option value="low">Low</option><option value="none">No conflicts</option>
         </select>
       </label>
-      <div className="rounded border bg-white p-3 text-sm"><div className="text-slate-500">Waiting for review</div><div className="text-2xl font-semibold tabular-nums">{items.length}</div></div>
+      <div className="text-sm">
+        <span>Waiting for review</span>
+        <div className="mt-1 w-full rounded border bg-white px-3 py-2 text-base font-semibold tabular-nums" aria-live="polite">{items.length}</div>
+      </div>
     </div>
     <div className="rounded-lg border bg-white">
       {loading ? <div className="p-4 text-sm text-slate-500">Loading inbox…</div> :
