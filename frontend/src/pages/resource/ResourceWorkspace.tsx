@@ -11,7 +11,7 @@ import { ActivityHistory, PlannerDecisions } from './History'
 import { Dashboard, Queue, queueFilters } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { ReportList } from './Reports'
-import { Empty, ErrorBox, Icon, Loading, ecrHref, input, resourcePath } from './ui'
+import { Empty, ErrorBox, Icon, Loading, button, ecrHref, input, resourcePath } from './ui'
 
 const navigation = [
   { label: 'Dashboard', icon: 'dashboard', to: '' },
@@ -48,7 +48,7 @@ function Search({ overview }: { overview: Overview | null }) {
     navigate(results[0]?.to ?? `${resourcePath}${fallback}?q=${encodeURIComponent(query.trim())}`)
     setOpen(false); setQuery('')
   }
-  return <form role="search" onSubmit={submit} className="relative w-full sm:max-w-72 lg:max-w-96"
+  return <form role="search" onSubmit={submit} className="relative w-full min-w-0 sm:max-w-72 lg:max-w-96"
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
     onKeyDown={event => { if (event.key === 'Escape') setOpen(false) }}>
     <label className="sr-only" htmlFor="resource-global-search">Search ECRs, parts, or purchase orders</label>
@@ -88,7 +88,7 @@ function QueueRoute({ overview, jobs }: { overview: Overview; jobs: Record<numbe
 function DatasetRoute({ overview, refresh }: { overview: Overview; refresh: () => void }) {
   const { kind = '' } = useParams()
   return Object.prototype.hasOwnProperty.call(datasets, kind)
-    ? <DatasetPage key={kind} kind={kind as Dataset} overview={overview} refresh={refresh} />
+    ? <DatasetPage key={kind} kind={kind as Dataset} demo={overview.demo} refresh={refresh} />
     : <Navigate to={resourcePath + '/data/bom'} replace />
 }
 function ConstraintRoute({ overview, refresh }: { overview: Overview; refresh: () => void }) {
@@ -108,6 +108,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({})
   const [overview, setOverview] = useState<Overview | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(true)
   const [failure, setFailure] = useState('')
   const [jobs, setJobs] = useState<Record<number, AnalysisJob>>({})
   const [signingOut, setSigningOut] = useState(false)
@@ -117,10 +118,13 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
   useEffect(() => {
     const controller = new AbortController()
     setFailure('')
+    setRefreshing(true)
     resource.overview(controller.signal).then(value => {
       if (!controller.signal.aborted) setOverview(value)
     }, error => {
       if (!controller.signal.aborted) setFailure(errorMessage(error))
+    }).finally(() => {
+      if (!controller.signal.aborted) setRefreshing(false)
     })
     return () => controller.abort()
   }, [refreshKey])
@@ -131,6 +135,14 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
       reports: [report, ...previous.reports.filter(row => row.ecr_id !== report.ecr_id || row.revision !== report.revision)],
       items: previous.items.map(item => item.id === report.ecr_id && item.revision === report.revision ? { ...item, report } : item),
     } : null)
+    refresh()
+  }
+  function rememberReviewStart(id: number, revision: number, startedAt: string) {
+    setOverview(previous => previous && {
+      ...previous,
+      items: previous.items.map(item => item.id === id && item.revision === revision
+        ? { ...item, resource_review_started_at: startedAt } : item),
+    })
     refresh()
   }
   function setJob(id: number, job?: AnalysisJob) {
@@ -196,7 +208,12 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
             <h1 className="truncate text-xl font-semibold">{header.title}</h1>
           </div>
         </div>
-        <Search overview={overview} />
+        <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-2 sm:w-96 lg:w-[30rem]">
+          <button type="button" className={`${button} shrink-0`} onClick={refresh} disabled={refreshing} aria-busy={refreshing}>
+            {refreshing ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <Search overview={overview} />
+        </div>
       </header>
       <main id="resource-content" className="flex-1 p-4 lg:p-6">
         <div className="space-y-4">
@@ -215,7 +232,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
             <Route path="planner-decisions" element={<PlannerDecisions overview={overview} />} />
             <Route path="activity-history" element={<ActivityHistory activities={overview.activities} />} />
             <Route path="ecrs/:id/:tab" element={<EcrWorkspace overview={overview} subject={subject} jobs={jobs}
-              setJob={setJob} refresh={refresh} onReport={rememberReport} />} />
+              setJob={setJob} refresh={refresh} onReport={rememberReport} onReviewStarted={rememberReviewStart} />} />
             <Route path="ecrs/:id" element={<Navigate to="overview" replace />} />
             <Route path="*" element={<Empty action={<Link to={resourcePath} className="text-brand-700 underline">Return to Dashboard</Link>}>
               This Resource Planning page is unavailable.</Empty>} />

@@ -18,6 +18,10 @@ export function date(value?: string | null, time = false) {
   return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat(undefined, time
     ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }).format(parsed)
 }
+export function dateBounds(values: unknown[]) {
+  const dates = values.map(value => String(value ?? '').slice(0, 10)).filter(Boolean).sort()
+  return { first: dates[0] ?? '', last: dates[dates.length - 1] ?? '' }
+}
 
 const icons: Record<string, string> = {
   factory: 'M3 21V9l6 4V9l6 4V3h4l2 18H3M7 17h2m3 0h2m3 0h2', dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -123,6 +127,16 @@ export function Table<T>({ rows, columns, getKey, empty = 'No records match the 
   const [size, setSize] = useState(15)
   const [hidden, setHidden] = useState<string[]>(initiallyHidden)
   const [expanded, setExpanded] = useState<string | number | null>(null)
+  const columnsMenu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const menu = columnsMenu.current
+    if (!settings || !menu) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (menu.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick, true)
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick, true)
+  }, [settings])
   const column = columns.find(c => c.id === sort?.id)
   const sorted = column && sort ? [...rows].sort((a, b) => {
     const av = column.value(a)
@@ -136,8 +150,15 @@ export function Table<T>({ rows, columns, getKey, empty = 'No records match the 
   const current = Math.min(page, pages - 1)
   return <div className="min-w-0 space-y-3">
     {(settings || exportName) && <div className="flex flex-wrap justify-end gap-2">
-      {settings && <details className="relative">
-        <summary className={button}>Columns</summary>
+      {settings && <details ref={columnsMenu} className="relative" onKeyDown={event => {
+        const menu = event.currentTarget
+        if (event.key !== 'Escape' || !menu.open) return
+        event.preventDefault()
+        event.stopPropagation()
+        menu.open = false
+        menu.querySelector('summary')?.focus()
+      }}>
+        <summary className={button + ' cursor-pointer'}>Columns</summary>
         <div className="absolute right-0 z-20 mt-1 grid min-w-44 gap-1 rounded-md border bg-white p-2 shadow">
           {columns.filter(c => !c.fixed).map(c => <label key={c.id} className="flex items-center gap-2 px-1 py-1 text-sm">
             <input type="checkbox" checked={!hidden.includes(c.id)} onChange={() => setHidden(previous =>

@@ -209,12 +209,14 @@ export default function Constraints({ kind, overview, refresh }: { kind: Constra
         </div>
         {kind === 'blackout_window' && view === 'calendar' ? <BlackoutCalendar rows={rows} open={setCurrent} />
           : <Table rows={rows} columns={columns} getKey={rule => `${rule.constraint_type}:${rule.name}:${rule.part_id}`}
-            empty={<div className="space-y-4 py-8 text-center">
-              <img src={noConstraintsImage} alt={`No ${constraintTypes[kind].toLowerCase()} to display`} className="mx-auto max-h-96 w-auto max-w-full" />
-            </div>} />}
-      </> : <div className="py-8 text-center">
-        <img src={noConstraintsImage} alt={`No ${constraintTypes[kind].toLowerCase()} to display`} className="mx-auto max-h-96 w-auto max-w-full" />
-      </div>}
+            empty={<figure className="space-y-4 py-8 text-center">
+              <img src={noConstraintsImage} alt="" className="mx-auto max-h-96 w-auto max-w-full" />
+              <figcaption className="text-sm text-slate-600">No constraints match your filters.</figcaption>
+            </figure>} />}
+      </> : <figure className="space-y-4 py-8 text-center">
+        <img src={noConstraintsImage} alt="" className="mx-auto max-h-96 w-auto max-w-full" />
+        <figcaption className="text-sm text-slate-600">No constraints have been added to {constraintTypes[kind]} yet.</figcaption>
+      </figure>}
     </Panel>
     {kind === 'weekly_capacity' && hasAny && <Panel title="Weekly capacity limits">
       <p className="mb-2 text-sm text-slate-600">Allocation and remaining capacity are unavailable from the backend.</p>

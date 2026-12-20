@@ -66,9 +66,8 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
     </section>}
     <DetailGrid pairs={[
       ['ECR', `ECR-${ecr.id} · Revision ${ecr.revision}`], ['Title', ecr.title], ['Requester', ecr.requester],
-      ['Reason', ecr.reason], ['Change type', ecr.change_type], ['Priority', ecr.priority],
+      ['Reason', ecr.reason], ['Change type', ecr.change_type], ['ECM priority', <Badge value={ecr.priority} />],
       ['Proposed effective date', date(ecr.proposed_effective_date)], ['ECR status', human(ecr.status)],
-      ['Affected products', ecr.affected_products?.join(', ') || unavailable],
       ['Affected assemblies', number(run?.affected_assemblies.length)], ['Old-part exposure', number(oldExposure)],
       ['New-part shortage', number(run?.new_shortage_quantity)], ['Material value at risk', formatMoney(exposureValue)],
       ['Conflicts', number(run?.conflicts.length)],

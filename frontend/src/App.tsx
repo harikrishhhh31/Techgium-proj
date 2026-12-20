@@ -9,6 +9,7 @@ import ResourcePlanning from './pages/ResourcePlanning'
 import ECRDetail from './pages/ECRDetail'
 import DecisionLog from './pages/DecisionLog'
 import WorkspaceDashboard, { workspaces } from './pages/WorkspaceDashboard'
+import { ReadOnlyDatasets } from './pages/resource/Datasets'
 import ResourceWorkspace from './pages/resource/ResourceWorkspace'
 import PlannerWorkspace from './pages/planner/PlannerWorkspace'
 import ResourceManagerDocs from './pages/docs/ResourceManagerDocs'
@@ -42,8 +43,9 @@ function MainApp() {
     api.session(controller.signal).then(
       session => {
         if (!controller.signal.aborted) {
-          setWorkspace(session.workspace_role ?? (session.roles.length === 1 && session.roles[0] === 'resource_manager'
-            ? 'resource_manager' : null))
+          const role = session.roles[0]
+          setWorkspace(session.workspace_role ?? (session.roles.length === 1 && (role === 'resource_manager' || role === 'change_manager')
+            ? role : null))
           setSubject(session.sub)
           setSessionState(session.roles.length ? 'allowed' : 'denied')
         }
@@ -94,7 +96,7 @@ function MainApp() {
   }
 
   const visibleNav = workspace === 'change_manager'
-    ? nav.filter(n => n.to === '/change-control')
+    ? [...nav.filter(n => n.to === '/change-control'), { to: '/resource-planning/data', label: 'Data Management' }]
     : nav
 
   return (
@@ -141,6 +143,7 @@ function MainApp() {
             <Route path="/change-control" element={<ChangeControl />} />
             <Route path="/material-planning" element={<MaterialPlanning />} />
             <Route path="/resource-planning" element={<ResourcePlanning />} />
+            {workspace === 'change_manager' && <Route path="/resource-planning/data/:kind?" element={<ReadOnlyDatasets />} />}
             <Route path="/ecr/:id" element={<ECRDetail />} />
             <Route path="/decisions" element={<DecisionLog />} />
           </Routes>

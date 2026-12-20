@@ -61,6 +61,7 @@ export type Decision = {
 }
 export type Ecr = {
   engineering_reply?: string
+  resource_review_started_at?: string | null
   id: number; title: string; reason: string; change_type: string; old_part_id: number; new_part_id: number
   proposed_effective_date: string; requester: string; priority: string; status: string; revision: number; updated_at: string
   affected_products?: string[]; expected_benefit?: string | null; customer_or_market_basis?: string | null
@@ -131,6 +132,8 @@ export const resource = {
     return { items, parts, counts, activities, constraints, decisions, reports, demo: false }
   },
   templates: (signal?: AbortSignal) => api.get<Record<Dataset, string[]>>(`${base}/templates`, signal),
+  startReview: (ecr: Pick<Ecr, 'id' | 'revision'>) =>
+    api.post<{ resource_review_started_at: string }>(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/start-review`, {}),
   returnQuery: (ecr: Ecr, question: string) => api.post(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/query`, { question }),
   dataset: (kind: Dataset, demo: boolean, signal?: AbortSignal) =>
     demo ? Promise.resolve(demoDataset(kind)) : api.get<Row[]>(`${base}/datasets/${kind}`, signal),

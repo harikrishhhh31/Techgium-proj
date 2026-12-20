@@ -3,7 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { datasets, uploadHistory } from '../../api/resource'
 import type { Dataset, Overview, WorkItem } from '../../api/resource'
-import { Badge, Empty, Field, Icon, Panel, Table, date, ecrHref, human, input, linkStyle, number, resourcePath } from './ui'
+import { Badge, Empty, Field, Icon, Panel, Table, date, dateBounds, ecrHref, human, input, linkStyle, number, resourcePath } from './ui'
 import type { Column } from './ui'
 
 export const queueFilters = {
@@ -14,8 +14,8 @@ export const queueFilters = {
 export function queueStage(item: WorkItem): Exclude<keyof typeof queueFilters, 'all'> {
   if (['approved', 'approved_with_conditions', 'rejected'].includes(item.status)) return 'completed'
   if (item.report?.status === 'submitted') return 'submitted-to-planner'
-  if (item.report || item.review.analysis) return 'in-progress'
-  return 'pending-review'
+  if (item.status === 'submitted' && !item.resource_review_started_at) return 'pending-review'
+  return 'in-progress'
 }
 
 export type AnalysisJob = 'Processing' | 'Failed'
@@ -38,7 +38,7 @@ function updateParams(params: URLSearchParams, key: string, value: string) {
 }
 
 const emptyMessages: Record<string, string> = {
-  all: 'New requests appear here after Change Management submits them.',
+  all: 'No ECRs yet. New requests appear here after Change Management submits them.',
   'pending-review': 'No ECRs are pending review right now.',
   'in-progress': 'No ECRs are in progress right now.',
   'submitted-to-planner': 'No ECRs have been submitted to Planner yet.',
@@ -49,20 +49,19 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
   const [params, setParams] = useSearchParams()
   const query = (params.get('q') ?? '').trim().toLowerCase()
   const priority = params.get('priority') ?? ''
-  const status = params.get('status') ?? ''
   const start = params.get('from') ?? ''
   const end = params.get('to') ?? ''
   const focus = params.get('focus')
   const baseRows = overview.items.filter(item => filter === 'all' || queueStage(item) === filter)
+  const bounds = dateBounds(baseRows.map(item => item.proposed_effective_date))
   const rows = baseRows.filter(item =>
     (!query || [`ECR-${item.id}`, item.title, item.oldPart, item.newPart, item.requester].some(value => value.toLowerCase().includes(query)))
     && (!priority || item.priority === priority)
-    && (!status || item.status === status)
     && (!start || item.proposed_effective_date >= start)
     && (!end || item.proposed_effective_date <= end)
     && (focus !== 'ready' || Boolean(item.report?.ready_for_analysis && !item.review.analysis))
     && (focus !== 'shortages' || hasShortage(item)))
-  const hasActiveFilters = Boolean(query || priority || status || start || end || focus)
+  const hasActiveFilters = Boolean(query || priority || start || end || focus)
   const showFilters = baseRows.length > 0 || hasActiveFilters
   const columns: Column<WorkItem>[] = [
     { id: 'id', label: 'ECR ID', value: x => x.id, render: x => <Link className={linkStyle} to={ecrHref(x.id)}>ECR-{x.id}</Link> },
@@ -72,7 +71,6 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
     { id: 'requester', label: 'Requester', value: x => x.requester },
     { id: 'priority', label: 'Priority', value: x => x.priority, render: x => <Badge value={x.priority} /> },
     { id: 'effective', label: 'Proposed effectivity', value: x => x.proposed_effective_date, render: x => date(x.proposed_effective_date) },
-    { id: 'workflow', label: 'ECR status', value: x => x.status, render: x => <Badge value={x.status} /> },
     { id: 'readiness', label: 'Data readiness', value: x => x.report?.ready_for_analysis ? 'Ready' : 'Pending check',
       render: x => <Badge value={x.report?.ready_for_analysis ? 'Ready' : 'Pending check'} /> },
     { id: 'analysis', label: 'Analysis', value: x => analysisStatus(x, overview, jobs[x.id]),
@@ -82,6 +80,8 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
       const stage = queueStage(x)
       const [tab, label] = stage === 'completed' ? ['decision', 'View decision']
         : stage === 'submitted-to-planner' ? ['report', 'View report']
+        : stage === 'pending-review' ? ['overview', 'Open for review']
+        : x.status === 'returned' ? ['overview', 'View ECR']
         : x.review.analysis ? ['report', 'Prepare report']
         : x.report?.ready_for_analysis ? ['impact', 'Open analysis'] : ['readiness', 'Check data']
       return <Link className={linkStyle + ' whitespace-nowrap'} aria-label={label + ' for ECR-' + x.id} to={ecrHref(x.id, tab)}>{label} →</Link>
@@ -104,26 +104,23 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
     <Panel>
     {focus && <div className="mb-3 flex items-center gap-2 text-sm"><Badge value={focus === 'ready' ? 'Ready for analysis' : 'Critical shortages'} />
       <button className={linkStyle} onClick={() => setParams(updateParams(params, 'focus', ''))}>Clear dashboard filter</button></div>}
-    {showFilters && <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+    {showFilters && <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <Field label="Search ECRs"><input className={input} value={params.get('q') ?? ''} onChange={field('q')} placeholder="ID, title, or part number" /></Field>
       <Field label="Priority"><select className={input} value={priority} onChange={field('priority')}><option value="">All priorities</option>
         {[...new Set(baseRows.map(item => item.priority))].sort().map(value => <option key={value} value={value}>{human(value)}</option>)}
       </select></Field>
-      <Field label="ECR status"><select className={input} value={status} onChange={field('status')}><option value="">All statuses</option>
-        {[...new Set(baseRows.map(item => item.status))].sort().map(value => <option key={value} value={value}>{human(value)}</option>)}
-      </select></Field>
-      <Field label="Effective from"><input className={input} type="date" value={start} onChange={field('from')} /></Field>
-      <Field label="Effective to"><input className={input} type="date" min={start || undefined} value={end} onChange={field('to')} /></Field>
+      <Field label="Effective from"><input className={input} type="date" value={start || bounds.first} onChange={field('from')} /></Field>
+      <Field label="Effective to"><input className={input} type="date" min={start || undefined} value={end || bounds.last} onChange={field('to')} /></Field>
     </div>}
     <div className="mb-2 flex items-center justify-between gap-2">
       <h2 className="font-semibold">{rows.length} {rows.length === 1 ? 'request' : 'requests'}{hasActiveFilters ? ' matching filters' : ''}</h2>
       {hasActiveFilters && <button className={linkStyle} onClick={() => setParams({}, { replace: true })}>Clear all filters</button>}
     </div>
     <Table initiallyHidden={['type', 'requester', 'readiness', 'analysis', 'report']} rows={rows} columns={columns} getKey={item => item.id} exportName={rows.length ? 'resource-ecr-queue.csv' : undefined} settings={rows.length > 0}
-      empty={<div className="space-y-4 text-center">
-        <img src={noEcrQueueImage} alt={`No ECRs in ${queueFilters[filter as keyof typeof queueFilters] ?? 'this view'}`} className="mx-auto max-h-56 w-auto max-w-full" />
-        <p className="text-sm text-slate-600">{hasActiveFilters ? 'No requests match your filters. Clear the filters or try another part number.' : emptyMessages[filter]}</p>
-      </div>} />
+      empty={<figure className="space-y-4 text-center">
+        <img src={noEcrQueueImage} alt="" className="mx-auto h-auto w-full max-w-lg" />
+        <figcaption className="text-sm text-slate-600">{hasActiveFilters ? 'No requests match your filters. Clear the filters or try another part number.' : emptyMessages[filter]}</figcaption>
+      </figure>} />
   </Panel></div>
 }
 

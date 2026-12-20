@@ -4,7 +4,7 @@ from sqlalchemy.orm import sessionmaker
 
 import seed_resource_demo as demo
 from app.db.initialize import initialize_database
-from app.api.resource_assessment import assessment_context, prepare, return_query
+from app.api.resource_assessment import assessment_context, prepare, return_query, start_review
 from app.api.seed_resource_assessments import AUTHOR
 from app.modules.change import api as change
 from app.modules.planner import api as planner
@@ -49,7 +49,7 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
         assert len(runs[0]) == 5
         assert runs[0] == runs[1]
         with sessions() as db:
-            actor = {"sub": "res@dev.com"}
+            actor = {"sub": "res@dev.com", "roles": ["resource_manager"]}
             for report in resource.list_reports(db=db):
                 args = report["ecr_id"], report["revision"], db, actor
                 prepared = prepare(*args)
@@ -61,6 +61,16 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
                     assert prepared["summary"] == report["summary"]
             draft = next(row for row in resource.list_reports(db=db) if row["status"] == "draft")
             eid, revision = draft["ecr_id"], draft["revision"]
+            pending = next(row for row in change.resource_queue(db) if row["id"] == eid)
+            assert pending["resource_review_started_at"] is None
+            with pytest.raises(HTTPException) as forbidden:
+                start_review(eid, revision, db, AUTHOR)
+            assert forbidden.value.status_code == 403
+            started = start_review(eid, revision, db, actor)
+            assert start_review(eid, revision, db, actor) == started
+            with sessions() as other_db:
+                item = next(row for row in change.resource_queue(other_db) if row["id"] == eid)
+                assert item["resource_review_started_at"] == started["resource_review_started_at"]
             result = return_query(eid, revision, db, actor, "Can the effective date move?")
             assert result["status"] == "returned"
             with pytest.raises(HTTPException) as repeated:
@@ -68,7 +78,13 @@ def test_demo_is_repeatable(tmp_path, monkeypatch):
             assert repeated.value.status_code == 409
             resubmitted = change.reply(eid, revision, db, AUTHOR, "The proposed date is fixed.")
             assert resubmitted["revision"] == revision + 1
-            assert next(r for r in change.resource_queue(db) if r["id"] == eid)["engineering_reply"] == "The proposed date is fixed."
+            revised_item = next(row for row in change.resource_queue(db) if row["id"] == eid)
+            assert revised_item["engineering_reply"] == "The proposed date is fixed."
+            assert revised_item["resource_review_started_at"] is None
+            with pytest.raises(HTTPException) as superseded:
+                start_review(eid, revision, db, actor)
+            assert superseded.value.status_code == 409
+            db.rollback()
             revised = prepare(eid, revision + 1, db, actor)
             assert revised["generated_fields"]["summary"]
             assert planner.review(eid, db)["resource_report"] is None

@@ -19,6 +19,7 @@ from .workflow import (
     pending_submissions,
     publish_impact_summary,
     publish_planner_decision,
+    start_resource_review,
     update_ecr_status,
 )
 
@@ -49,8 +50,10 @@ def list_requests(db: Db, actor: Actor):
     dependencies=[Depends(require_role("resource_manager"))],
 )
 def resource_queue(db: Db):
+    review_starts = workflow.resource_review_starts(db=db)
     return [
         {**get_revision(ecr["id"], ecr["revision"], db=db)["fields"],
+         "resource_review_started_at": review_starts.get((ecr["id"], ecr["revision"])),
          "engineering_reply": next((entry["comment"] for entry in reversed(workflow.feedback_history(ecr["id"], db))
                                     if entry["revision"] == ecr["revision"] and entry["status"] == Status.SUBMITTED), None),
          **{key: ecr[key] for key in ("id", "status", "current_owner", "revision", "updated_at")}}

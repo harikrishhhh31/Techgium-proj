@@ -146,14 +146,11 @@ def delete_ecr(ecr_id: int, db: Session = Depends(get_db)):
 def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
     old_part = db.query(Part).filter(Part.part_number == payload.old_part_number).first() if payload.old_part_number else None
     new_part = db.query(Part).filter(Part.part_number == payload.new_part_number).first() if payload.new_part_number else None
-    if payload.old_part_number and not old_part:
-        old_part = Part(part_number=payload.old_part_number, name=payload.old_part_number)
-        db.add(old_part)
-        db.flush()
-    if payload.new_part_number and not new_part:
-        new_part = Part(part_number=payload.new_part_number, name=payload.new_part_number)
-        db.add(new_part)
-        db.flush()
+    missing = [number for number, part in ((payload.old_part_number, old_part), (payload.new_part_number, new_part))
+               if number and part is None]
+    if missing:
+        raise HTTPException(422, f"Part numbers missing from Part Master: {', '.join(missing)}. "
+                            "Ask Resource Planning to import them before submitting the ECR.")
     # generate number
     count = db.query(EngineeringChangeRequest).count()
     ecr_number = f"ECR-2026-{count+1:03d}"

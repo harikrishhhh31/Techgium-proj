@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { Activity, Decision, Overview, WorkItem } from '../../api/resource'
-import { Badge, DetailGrid, Dialog, EcrLink, Empty, Field, Panel, Table, button, date, ecrHref, human, input, linkStyle } from './ui'
+import { Badge, DetailGrid, Dialog, EcrLink, Empty, Field, Panel, Table, button, date, dateBounds, ecrHref, human, input, linkStyle } from './ui'
 import type { Column } from './ui'
 
 export function ActivityHistory({ activities, compact = false }: { activities: Activity[]; compact?: boolean }) {
@@ -11,6 +11,7 @@ export function ActivityHistory({ activities, compact = false }: { activities: A
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [selected, setSelected] = useState<Activity | null>(null)
+  const bounds = dateBounds(activities.map(item => item.created_at))
   const rows = activities.filter(item => (!user || item.actor.toLowerCase().includes(user.toLowerCase()))
     && (!action || item.action === action) && (!entity || item.target.split(':')[0] === entity)
     && (!from || item.created_at.slice(0, 10) >= from) && (!to || item.created_at.slice(0, 10) <= to))
@@ -36,8 +37,8 @@ export function ActivityHistory({ activities, compact = false }: { activities: A
       <Field label="Entity type"><select className={input} value={entity} onChange={e => setEntity(e.target.value)}>
         <option value="">All entities</option>{[...new Set(activities.map(x => x.target.split(':')[0]))].sort().map(x => <option key={x} value={x}>{human(x)}</option>)}
       </select></Field>
-      <Field label="From date"><input type="date" className={input} value={from} onChange={e => setFrom(e.target.value)} /></Field>
-      <Field label="Through date"><input type="date" className={input} min={from || undefined} value={to} onChange={e => setTo(e.target.value)} /></Field>
+      <Field label="From date"><input type="date" className={input} value={from || bounds.first} onChange={e => setFrom(e.target.value)} /></Field>
+      <Field label="Through date"><input type="date" className={input} min={from || undefined} value={to || bounds.last} onChange={e => setTo(e.target.value)} /></Field>
     </div>}
     <Table rows={rows} columns={columns} settings={!compact} getKey={x => x.id} empty="No audit records match this view." />
     {selected && <Dialog title="Audit event" close={() => setSelected(null)}>

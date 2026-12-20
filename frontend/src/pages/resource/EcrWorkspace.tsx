@@ -112,9 +112,10 @@ function Impact({ analysis, item, prices, stock, schedules, status }: {
   </div>
 }
 
-export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onReport }: {
+export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onReport, onReviewStarted }: {
   overview: Overview; subject: string; jobs: Record<number, AnalysisJob>; setJob: (id: number, job?: AnalysisJob) => void
   refresh: () => void; onReport: (report: Report) => void
+  onReviewStarted: (id: number, revision: number, startedAt: string) => void
 }) {
   const { id, tab: routeTab = 'overview' } = useParams()
   const [params] = useSearchParams()
@@ -176,11 +177,15 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
   const related = restrictions.filter(rule => rule.part_number === item.oldPart || rule.part_number === item.newPart)
   const allowed = !overview.demo && !busy
   const markReady = allowed && readiness?.can_mark_ready
-  async function perform(action: 'ready' | 'analysis', target: WorkItem) {
+  async function perform(action: 'review' | 'ready' | 'analysis', target: WorkItem) {
     if (!allowed) return
     setBusy(true); setError(''); setNotice(''); setConfirm(null)
     try {
-      if (action === 'ready') {
+      if (action === 'review') {
+        const result = await resource.startReview(target)
+        onReviewStarted(target.id, target.revision, result.resource_review_started_at)
+        setNotice('Review started. This ECR is now In Progress.')
+      } else if (action === 'ready') {
         onReport(await resource.ready(target))
         setNotice('Revision marked ready for analysis.')
       } else {
@@ -240,15 +245,16 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     {dataError && <ErrorBox text={dataError} retry={() => setReload(value => value + 1)} />}
     {tab === 'overview' && <>
       <Panel title="Received from Engineering"><DetailGrid pairs={[
-        ['Reason for change', item.reason], ['Change type', item.change_type], ['Affected products', item.affected_products?.join(', ')],
+        ['Reason for change', item.reason], ['Change type', item.change_type], ['ECM priority', <Badge value={item.priority} />],
         ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
         ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
-        ['Expected benefit', item.expected_benefit], ['Customer or market basis', item.customer_or_market_basis],
-        ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
+        ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
       ]} /></Panel>
       <Panel title="Next step">
         {item.engineering_reply && <p className="mb-3">Engineering reply: {item.engineering_reply}</p>}
-        {item.status === 'returned' ? <p>Awaiting clarification from Engineering.</p> : item.report?.status === 'submitted' || analysis
+        {stage === 'pending-review' ? <button type="button" className={primary} disabled={!allowed}
+          onClick={() => void perform('review', item)}>Start review</button>
+          : item.status === 'returned' ? <p>Awaiting clarification from Engineering.</p> : item.report?.status === 'submitted' || analysis
           ? <Link className={primary} to={ecrHref(item.id, 'report')}>{item.report?.status === 'submitted' ? 'View submitted report' : 'Review assessment'}</Link>
           : item.report?.ready_for_analysis
             ? <Link className={primary} to={ecrHref(item.id, 'impact')}>Review impact analysis</Link>

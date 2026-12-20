@@ -250,6 +250,15 @@ CREATE TABLE IF NOT EXISTS ecr_revision (
 
 CREATE INDEX IF NOT EXISTS ix_ecr_revision_ecr_id ON ecr_revision (ecr_id);
 
+CREATE TABLE IF NOT EXISTS resource_review_start (
+    ecr_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    started_by VARCHAR(255) NOT NULL,
+    started_at DATETIME NOT NULL,
+    PRIMARY KEY (ecr_id, revision),
+    FOREIGN KEY(ecr_id, revision) REFERENCES ecr_revision (ecr_id, number)
+);
+
 CREATE TABLE IF NOT EXISTS parts (
     id INTEGER NOT NULL,
     part_number VARCHAR NOT NULL,

@@ -79,7 +79,10 @@ class PORow(PartReferencedRow):
     @classmethod
     def existing_supplier(cls, value: str, info: ValidationInfo) -> str:
         if info.context is not None and value not in info.context["suppliers"]:
-            raise ValueError("Supplier must be in the supplier upload")
+            raise PydanticCustomError(
+                "unknown_supplier",
+                "Use a supplier code listed in Suppliers. For a new supplier, import it in Suppliers first, then validate this file again.",
+            )
         return value
 
     @field_validator("due_date")
