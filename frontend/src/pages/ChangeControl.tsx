@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import { Link } from 'react-router-dom'
-import { StatusBadge } from './Dashboard'
 
 function ECRTracker({ status }: { status: string }) {
   const s = (status || '').toLowerCase()
   const isResult = ['approved', 'approved_with_conditions', 'returned', 'rejected'].includes(s)
   const isAnalysing = isResult || ['under_review', 'held', 'analyzing', 'analysing'].includes(s)
-  const isSent = isAnalysing || ['draft', 'submitted', 'sent'].includes(s) || true
+  const isSent = isAnalysing || ['submitted', 'sent'].includes(s)
 
   const stepClass = (active: boolean) =>
     active ? 'bg-brand-600 text-white' : 'bg-slate-200 text-slate-500'
@@ -45,15 +43,19 @@ export default function ChangeControl() {
   }
   useEffect(() => { load() }, [])
 
-  const submit = async (e: any) => {
-    e.preventDefault()
+  const saveEcr = async (status: 'draft' | 'submitted') => {
     setError(null); setMsg(null)
     try {
-      await api.post('/ecrs', { ...form, effective_date: form.effective_date || null, old_part_number: form.old_part_number || null, new_part_number: form.new_part_number || null })
-      setMsg('ECR created.')
+      await api.post('/ecrs', { ...form, status, effective_date: form.effective_date || null, old_part_number: form.old_part_number || null, new_part_number: form.new_part_number || null })
+      setMsg(status === 'draft' ? 'ECR saved in My ECRs as a draft.' : 'ECR submitted to Resource Planning.')
       setForm({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', requested_by: 'Change Control' })
       await load()
     } catch (err: any) { setError(err.message) }
+  }
+
+  const submit = async (e: any) => {
+    e.preventDefault()
+    await saveEcr('submitted')
   }
 
   const doExtract = async () => {
@@ -81,16 +83,6 @@ export default function ChangeControl() {
     } catch (err: any) { setError(err.message) } finally { setExtracting(false) }
   }
 
-  const deleteEcr = async (id: number) => {
-    setError('')
-    try {
-      await api.delete(`/ecrs/${id}`)
-      setEcrs(prev => prev.filter(item => item.id !== id))
-      setMsg('ECR deleted.')
-    } catch (err: any) {
-      setError(err.message)
-    }
-  }
 
   return (
     <div className="space-y-6">
@@ -185,7 +177,10 @@ export default function ChangeControl() {
               <label className="block text-slate-600 mb-1">Description</label>
               <textarea className="w-full border rounded p-2 min-h-[80px]" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} />
             </div>
-            <button type="submit" className="px-4 py-2 bg-slate-800 text-white rounded hover:bg-slate-900">Create ECR</button>
+            <div className="flex items-center gap-3">
+              <button type="submit" className="px-4 py-2 bg-slate-800 text-white rounded hover:bg-slate-900">Create ECR</button>
+              <button type="button" onClick={() => saveEcr('draft')} className="px-4 py-2 border border-slate-300 text-slate-700 rounded hover:bg-slate-50">Save as Draft</button>
+            </div>
           </form>
         </div>
       </div>
@@ -196,10 +191,10 @@ export default function ChangeControl() {
           <div className="overflow-auto">
             <table className="min-w-full text-sm">
               <thead><tr className="text-left text-slate-500 border-b">
-                <th className="py-2 pr-3">ECR</th><th className="py-2 pr-3">Title</th><th className="py-2 pr-3">Old</th><th className="py-2 pr-3">New</th><th className="py-2 pr-3">Effective</th><th className="py-2 pr-3">Tracker</th><th className="py-2">Action</th>
+                <th className="py-2 pr-3">ECR</th><th className="py-2 pr-3">Title</th><th className="py-2 pr-3">Old</th><th className="py-2 pr-3">New</th><th className="py-2 pr-3">Effective</th><th className="py-2 pr-3">Tracker</th>
               </tr></thead>
               <tbody>
-                {ecrs.map(e => (
+                {ecrs.filter(e => (e.status || '').toLowerCase() !== 'draft').map(e => (
                   <tr key={e.id} className="border-b last:border-0">
                     <td className="py-2 pr-3 font-medium">{e.ecr_number}</td>
                     <td className="py-2 pr-3">{e.title}</td>
@@ -207,10 +202,9 @@ export default function ChangeControl() {
                     <td className="py-2 pr-3">{e.new_part_number || '-'}</td>
                     <td className="py-2 pr-3">{e.effective_date || '-'}</td>
                     <td className="py-2 pr-3"><ECRTracker status={e.status} /></td>
-                    <td className="py-2"><button type="button" onClick={() => deleteEcr(e.id)} className="text-red-600 hover:underline">Delete</button></td>
                   </tr>
                 ))}
-                {ecrs.length === 0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No ECRs yet.</td></tr>}
+                {ecrs.filter(e => (e.status || '').toLowerCase() !== 'draft').length === 0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No ECRs yet.</td></tr>}
               </tbody>
             </table>
           </div>

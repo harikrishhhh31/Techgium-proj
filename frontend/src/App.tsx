@@ -4,6 +4,8 @@ import { api, ApiError } from './api/client'
 import type { WorkspaceRole } from './api/client'
 import Dashboard from './pages/Dashboard'
 import ChangeControl from './pages/ChangeControl'
+import DraftRequests from './pages/DraftRequests'
+import FeedbackDecisions from './pages/FeedbackDecisions'
 import MaterialPlanning from './pages/MaterialPlanning'
 import ResourcePlanning from './pages/ResourcePlanning'
 import ECRDetail from './pages/ECRDetail'
@@ -12,15 +14,16 @@ import WorkspaceDashboard, { workspaces } from './pages/WorkspaceDashboard'
 import ResourceWorkspace from './pages/resource/ResourceWorkspace'
 import PlannerWorkspace from './pages/planner/PlannerWorkspace'
 import ResourceManagerDocs from './pages/docs/ResourceManagerDocs'
+import { Icon } from './pages/resource/ui'
 
 const docsMode = typeof window !== 'undefined' && (window.location.hostname.startsWith('docs.') || window.location.pathname.startsWith('/docs'))
 
 const nav = [
-  { to: '/dashboard', label: 'Executive Dashboard' },
-  { to: '/change-control', label: 'Change Control' },
-  { to: '/material-planning', label: 'Material Planning' },
-  { to: '/resource-planning', label: 'Resource Planning' },
-  { to: '/decisions', label: 'Decision Log' },
+  { to: '/dashboard', label: 'Executive Dashboard', icon: 'dashboard' },
+  { to: '/change-control', label: 'Change Control', icon: 'plus' },
+  { to: '/material-planning', label: 'Material Planning', icon: 'data' },
+  { to: '/resource-planning', label: 'Resource Planning', icon: 'factory' },
+  { to: '/decisions', label: 'Decision Log', icon: 'history' },
 ]
 
 function DocsRoutes() {
@@ -94,7 +97,11 @@ function MainApp() {
   }
 
   const visibleNav = workspace === 'change_manager'
-    ? nav.filter(n => n.to === '/change-control')
+    ? [
+        { to: '/change-control', label: 'New ECR', icon: 'plus' },
+        { to: '/my-ecrs', label: 'My ECRs', icon: 'file' },
+        { to: '/feedback-decisions', label: 'Feedback & Decisions', icon: 'feedback' },
+      ]
     : nav
 
   return (
@@ -106,39 +113,39 @@ function MainApp() {
           <div className="text-xs text-blue-200 mt-2">AI-driven material & sourcing decisions</div>
         </div>
         <nav className="p-3 space-y-1 flex-1">
-          {(workspace ? [{ to: '/', label: workspaces[workspace].title }, ...visibleNav] : visibleNav).map(n => (
+          {(workspace ? [{ to: '/', label: workspaces[workspace].title, icon: 'dashboard' }, ...visibleNav] : visibleNav).map(n => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}
-              className={({isActive}) => `block px-3 py-2 rounded-md text-sm ${isActive ? 'bg-white/15 text-white' : 'text-blue-100 hover:bg-white/10'}`}>
+              className={({isActive}) => `flex items-center gap-3 px-3 py-2 rounded-md text-sm ${isActive ? 'bg-white/15 text-white' : 'text-blue-100 hover:bg-white/10'}`}>
+              <Icon name={n.icon} className="h-4 w-4 shrink-0" />
               {n.label}
             </NavLink>
           ))}
         </nav>
-        <div className="p-4 text-xs text-blue-200 border-t border-white/10">
-          Deterministic engines + AI explanations.
+        <div className="p-3 border-t border-white/10">
+          <button
+            type="button"
+            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-blue-100 hover:bg-white/10"
+            onClick={() => { setSessionState('checking'); api.logout().catch(() => setSessionState('unavailable')) }}
+          >
+            <Icon name="logout" className="h-4 w-4 shrink-0" />
+            Sign out
+          </button>
         </div>
       </aside>
       <main className="flex-1 min-w-0">
-        <header className="bg-white border-b px-6 py-4 flex items-center justify-between">
+        <header className="bg-white border-b px-6 py-4">
           <div>
             <h1 className="text-xl font-semibold">Resilient Material & Sourcing Decisions</h1>
             <p className="text-sm text-slate-500">Change Control - Material Planning - Resource Planning</p>
           </div>
-          <button
-            className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-100"
-            onClick={() => {
-              setSessionState('checking')
-              api.logout().catch(() => setSessionState('unavailable'))
-            }}
-            type="button"
-          >
-            Sign out
-          </button>
         </header>
         <div className="p-6">
           <Routes>
             <Route path="/" element={workspace ? <WorkspaceDashboard role={workspace} /> : <Dashboard />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/change-control" element={<ChangeControl />} />
+            <Route path="/my-ecrs" element={<DraftRequests />} />
+            <Route path="/feedback-decisions" element={<FeedbackDecisions />} />
             <Route path="/material-planning" element={<MaterialPlanning />} />
             <Route path="/resource-planning" element={<ResourcePlanning />} />
             <Route path="/ecr/:id" element={<ECRDetail />} />

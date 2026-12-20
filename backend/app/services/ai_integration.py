@@ -47,9 +47,13 @@ def _rule_based_extract(text: str, db: Session) -> Dict[str, Any]:
     eff = date_match.group(1) if date_match else None
     # reason heuristics
     reason = None
-    m = re.search(r'(?:because|due to|reason[:\s]+)([^.]+)', text_clean, re.IGNORECASE)
+    m = re.search(
+        r"(?:because\s+of|because|due\s+to|owing\s+to|on\s+account\s+of|as\s+a\s+result\s+of|"
+        r"for\s+the\s+reason\s+(?:that|of)|in\s+view\s+of|given\s+that|reason\s*(?:is|was|[:\-])\s*)([^.\n]+)",
+        text_clean, re.IGNORECASE,
+    )
     if m:
-        reason = m.group(1).strip()
+        reason = m.group(1).strip(" :")
     # title
     title = text_clean.split('\n')[0][:120]
     if old_p and new_p:
@@ -71,7 +75,7 @@ async def _llm_extract(text: str, db: Session) -> Dict[str, Any]:
 Text:
 {text}
 Rules: Do not invent part numbers or dates. Use null when unknown. Dates must be YYYY-MM-DD."""
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=90.0) as client:
         resp = await client.post(
             f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "Content-Type": "application/json"},
@@ -104,7 +108,8 @@ def validate_extraction(data: Dict[str, Any], db: Session) -> Dict[str, Any]:
         'reason': data.get('reason'),
         'constraints': data.get('constraints') or [],
         'extraction_method': data.get('extraction_method'),
-        'llm_used': data.get('llm_used', False)
+        'llm_used': data.get('llm_used', False),
+        'llm_error': data.get('llm_error'),
     }
     # validate parts exist
     old_part = _find_part_by_number(db, cleaned['old_part_number'])
@@ -286,7 +291,7 @@ async def generate_decision_brief(context: Dict[str, Any]) -> Dict[str, Any]:
                 "Include: recommended scenario, alternatives, cost trade-offs, shortage risks, inventory implications, conflicts, forecast confidence, reasons.\n\n"
                 f"PAYLOAD:\n{json.dumps(source_payload, default=str)[:12000]}"
             )
-            async with httpx.AsyncClient(timeout=45.0) as client:
+            async with httpx.AsyncClient(timeout=90.0) as client:
                 resp = await client.post(
                     f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
                     headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "Content-Type": "application/json"},

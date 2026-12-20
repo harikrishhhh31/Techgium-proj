@@ -1,5 +1,10 @@
-from pydantic_settings import BaseSettings
+from pathlib import Path
 from typing import Optional
+
+from pydantic_settings import BaseSettings
+
+_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"  # repo root
+
 
 class Settings(BaseSettings):
     APP_NAME: str = "TECM Platform"
@@ -12,7 +17,8 @@ class Settings(BaseSettings):
     ENV: str = "development"
 
     class Config:
-        env_file = ".env"
+        env_file = str(_ROOT_ENV)
         extra = "ignore"
+
 
 settings = Settings()
