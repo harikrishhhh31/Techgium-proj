@@ -1,0 +1,11 @@
+{
+  "name": "tproject",
+  "private": true,
+  "scripts": {
+    "setup-frontend": "cd frontend && (bun i || npm i)",
+    "setup-backend": "cd backend && python -m pip install -r requirements.txt",
+    "setup": "(bun run setup-frontend || npm run setup-frontend) && (bun run setup-backend || npm run setup-backend)",
+    "frontend": "cd frontend && (bun run dev || npm run dev)",
+    "backend": "cd backend && python -m uvicorn app.main:app --port 8000 --reload"
+  }
+}
