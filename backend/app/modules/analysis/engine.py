@@ -91,6 +91,13 @@ def _receipts(snapshot: dict, part: str, as_of: date) -> list[tuple[int, float]]
     ]
 
 
+def _part_plan(snapshot: dict, part: str, as_of: date, horizon: int):
+    usage = bom_usage(snapshot["bom"], part)
+    demand, history = _demand(snapshot["demand"], part, usage, as_of, horizon)
+    stock, safety = _stock(snapshot, part)
+    return usage, demand, history, stock, safety, _receipts(snapshot, part, as_of)
+
+
 def _net(
     stock: tuple[float, float], demand: tuple[dict, dict], receipts: tuple[list, list],
     effectivity: int, horizon: int, *, use_old: bool = False, factor: float = 1, keep_weeks: bool = True,
@@ -105,7 +112,9 @@ def _net(
     weekly = dict.fromkeys(("old_po_receipts", "new_po_receipts", "old_demand", "new_demand"), 0.0)
     opening = (old, new)
     minimum = [float("inf"), float("inf")]
+    cutover = None
     for day in range(horizon * 7):
+        new_opening = new
         old += old_receipts[day]
         new += new_receipts[day]
         old_demand = demand[0].get(day, 0) * factor
@@ -123,6 +132,12 @@ def _net(
         peak_old = max(peak_old, -old)
         peak_new = max(peak_new, -new)
         if keep_weeks:
+            if day == effectivity:
+                cutover = {
+                    "old_closing": round(old, 6), "new_opening": round(new_opening, 6),
+                    "new_po_receipts": round(new_receipts[day], 6), "new_demand": round(new_demand, 6),
+                    "new_closing": round(new, 6), "new_shortage": round(max(0, -new), 6),
+                }
             minimum = [min(minimum[0], old), min(minimum[1], new)]
             weekly["old_po_receipts"] += old_receipts[day]
             weekly["new_po_receipts"] += new_receipts[day]
@@ -141,8 +156,32 @@ def _net(
                 weekly = dict.fromkeys(weekly, 0.0)
     return {
         "old_balance": round(old, 6), "new_balance": round(new, 6),
-        "old_shortage": round(peak_old, 6), "new_shortage": round(peak_new, 6), "weeks": weeks,
+        "old_shortage": round(peak_old, 6), "new_shortage": round(peak_new, 6), "weeks": weeks, "cutover": cutover,
     }
+
+
+def _effective_date_check(cutover: dict | None, receipts: list, as_of: date, effectivity: int) -> dict | None:
+    if cutover is None:
+        return None
+    next_day = min((day for day, quantity in receipts if day > effectivity and quantity > 0), default=None)
+    next_po = None if next_day is None else {
+        "due_date": (as_of + timedelta(days=next_day)).isoformat(),
+        "open_quantity": round(sum(quantity for day, quantity in receipts if day == next_day), 6),
+    }
+    return {**cutover, "date": (as_of + timedelta(days=effectivity)).isoformat(), "next_po": next_po}
+
+
+def effective_date_from_snapshot(snapshot: dict, as_of: date, horizon: int) -> dict | None:
+    """Derive the cutover check for a run saved before it was included in the result."""
+    ecr, resource = snapshot["ecr"], snapshot["resource"]
+    effectivity = (date.fromisoformat(ecr["proposed_effective_date"]) - as_of).days
+    if not 0 <= effectivity < 7 * horizon:
+        return None
+    parts = {row["id"]: row["part_number"] for row in resource["parts"]}
+    _, old_demand, _, old_stock, _, old_receipts = _part_plan(resource, parts[ecr["old_part_id"]], as_of, horizon)
+    _, new_demand, _, new_stock, _, new_receipts = _part_plan(resource, parts[ecr["new_part_id"]], as_of, horizon)
+    net = _net((old_stock, new_stock), (old_demand, new_demand), (old_receipts, new_receipts), effectivity, horizon)
+    return _effective_date_check(net["cutover"], new_receipts, as_of, effectivity)
 
 
 def _exposure(net: dict, effectivity: int, horizon: int, safety: float, prices: tuple) -> dict:
@@ -237,14 +276,10 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
     except KeyError as exc:
         raise ValueError("The snapshot must contain both replacement parts") from exc
     old_number, new_number = old["part_number"], new["part_number"]
-    old_usage, new_usage = (bom_usage(snapshot["bom"], part) for part in (old_number, new_number))
-    old_demand, old_history = _demand(snapshot["demand"], old_number, old_usage, as_of, horizon)
-    new_demand, new_history = _demand(snapshot["demand"], new_number, new_usage, as_of, horizon)
+    old_usage, old_demand, old_history, old_start, _, old_pos = _part_plan(snapshot, old_number, as_of, horizon)
+    new_usage, new_demand, new_history, new_start, safety, new_pos = _part_plan(snapshot, new_number, as_of, horizon)
     demand = (old_demand, new_demand)
-    old_start, _ = _stock(snapshot, old_number)
-    new_start, safety = _stock(snapshot, new_number)
     stock = (old_start, new_start)
-    old_pos, new_pos = (_receipts(snapshot, part, as_of) for part in (old_number, new_number))
     receipts = (old_pos, new_pos)
     prices = {row["part_number"]: row["unit_price"] for row in snapshot["prices"]}
     unit_prices = (prices.get(old_number), prices.get(new_number))
@@ -319,6 +354,7 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
         "old_part": old_number, "new_part": new_number,
         "affected_assemblies": sorted(set(old_usage) | set(new_usage)),
         "proposed_effective_date": effective.isoformat(),
+        "effective_date_check": _effective_date_check(base["cutover"], new_pos, as_of, effectivity),
         "projection": base["weeks"], "exposure": base_exposure,
         "old_shortage_quantity": base["old_shortage"], "new_shortage_quantity": base["new_shortage"],
         "new_shortage_probability": _probability(stock, demand, receipts, effectivity, horizon,

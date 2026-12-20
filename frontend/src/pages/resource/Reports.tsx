@@ -64,7 +64,7 @@ export function ReportList({ overview, status }: { overview: Overview; status: '
 const fieldLabels = { ...reportFields, ...reportNotes, risk_level: 'Risk severity' }
 type Key = keyof typeof fieldLabels
 const keys = Object.keys(fieldLabels) as Key[]
-const required: ReportField[] = ['stock_exposure', 'shortage_risk', 'lead_time_check', 'summary']
+const required: ReportField[] = ['stock_exposure', 'lead_time_check', 'summary']
 
 export function HistoricalReport({ id, revision }: { id: number; revision: number }) {
   const [data, setData] = useState<{ evidence: Assessment; report: Report } | null>(null)
@@ -92,13 +92,11 @@ function readDraft(item: Ecr & { report: Report | null }, storageKey: string): R
 }
 
 const sectionFields: Record<AssessmentTab, Key[]> = {
-  'BOM Impact': ['bom_observations'], 'Stock Exposure': ['stock_exposure'],
+  'BOM Impact': ['bom_observations'],
   'Purchase Orders': ['po_observations', 'po_cancellation_notes', 'po_deferral_notes'],
-  'Demand & Shortage': ['demand_observations', 'shortage_risk', 'mitigation'],
   'Supplier & Lead Time': ['lead_time_check', 'delivery_observations', 'expedite_requirements', 'supplier_feedback', 'alternate_suppliers', 'supplier_commitments'],
-  'Constraint Conflicts': ['constraint_observations'], 'Cost Impact': ['material_cost_notes', 'cost_questions'],
-  'Stock Disposal': ['existing_stock_use', 'alternative_uses', 'rework_options', 'supplier_returns', 'disposal_requirements', 'stock_dumping_questions'],
-  Summary: ['risk_level', 'summary', 'identified_risks', 'operational_actions', 'recommendations', 'additional_remarks'],
+  'Cost Impact': ['material_cost_notes', 'cost_questions'],
+  Summary: ['risk_level', 'summary', 'stock_exposure', 'identified_risks', 'constraint_observations', 'operational_actions', 'recommendations', 'additional_remarks'],
 }
 
 export function ReportEditor({ item, subject, demo, historical = false, initialEvidence, onSaved }: {
@@ -216,21 +214,10 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
         ['Overall risk', values.risk_level ? human(values.risk_level) : 'Unassessed'],
       ]} />
     </Panel>
-    {!!evidence?.analysis?.scenarios.length && !readOnly && <details className="rounded-md bg-white p-3">
-      <summary className="cursor-pointer font-medium">Compare planning options</summary>
-      <p className="my-2">These projections use analysis run {evidence.analysis.run_id}. Selecting an option updates the draft recommendation.</p>
-      <ul className="divide-y">{evidence.analysis.scenarios.map(option => <li key={option.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-        <div><strong>{option.label}</strong><p>Projected shortage {option.shortage_quantity} units · Action cost {option.action_cost ?? 'awaiting estimate'}</p></div>
-        <button type="button" className={button} disabled={busy || !option.eligible}
-          onClick={() => edit('recommendations', `${option.label} (${option.id}). Projected shortage: ${option.shortage_quantity} units. Based on analysis run ${evidence.analysis?.run_id}.`)}>
-          {option.eligible ? 'Use recommendation' : 'Unavailable'}</button>
-      </li>)}</ul>
-      {values.recommendations && <p role="status" className="mt-2">{values.recommendations}</p>}
-    </details>}
     {!evidence && !evidenceError && <Empty>{demo ? 'Planning evidence unavailable.' : 'Loading planning evidence…'}</Empty>}
     {assessmentTabs.map(label => <Panel key={label} title={label}>
       <div className="space-y-4">
-        {evidence && <AssessmentEvidence evidence={evidence} tab={label} interactive={!readOnly} />}
+        {evidence && label !== 'Summary' && <AssessmentEvidence evidence={evidence} tab={label} interactive={!readOnly} />}
         {readOnly ? <DetailGrid pairs={sectionFields[label].map(field => [fieldLabels[field],
           values[field] || (field === 'cost_questions' || field === 'stock_dumping_questions' ? finance : '—')])} />
           : <div className="grid gap-3 lg:grid-cols-2">{sectionFields[label].map(note)}</div>}

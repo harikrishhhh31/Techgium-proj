@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { datasets, errorMessage, resource, uploadHistory } from '../../api/resource'
-import type { Analysis, Assessment, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
+import type { Analysis, Assessment, Conflict, Dataset, Overview, Readiness, Report, Row, WorkItem } from '../../api/resource'
 import { analysisStatus, queueStage } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { DecisionView } from './History'
@@ -53,16 +53,20 @@ function ImpactStockPanel({ id, revision, analysis, status, refresh }: {
     return () => controller.abort()
   }, [id, revision, retry])
 
-  return <Panel title="Usable stock after dated receipts and demand" action={<Badge value={status} />}>
-    <p className="mb-2 text-sm text-slate-600">Run {analysis.run_id} · {date(analysis.created_at, true)} · Effective {date(analysis.proposed_effective_date)}</p>
-    <p className="mb-3 text-sm text-slate-600">Uses recorded demand and open PO receipts on their scheduled dates.</p>
-    {failure ? <ErrorBox text={failure} retry={() => setRetry(value => value + 1)} />
-      : !evidence ? <Loading label="Loading dated stock evidence" />
-      : !evidence.analysis ? <Empty>No dated stock evidence is available for this run.</Empty>
-      : evidence.analysis.run_id !== analysis.run_id ? <ErrorBox text="The dated stock evidence is for a different analysis run. Refresh the analysis to continue."
-        retry={() => { setRetry(value => value + 1); refresh() }} />
-      : <DatedStockEvidence evidence={evidence} />}
-  </Panel>
+  const ready = !failure && evidence && evidence.analysis && evidence.analysis.run_id === analysis.run_id
+  return <div className="space-y-4">
+    <Panel title="Usable stock after dated receipts and demand">
+      <p className="mb-2 text-sm text-slate-600">Run {analysis.run_id} · {date(analysis.created_at, true)} · Effective {date(analysis.proposed_effective_date)}</p>
+      {/* <p className="mb-3 text-sm text-slate-600">Uses recorded demand and open PO receipts on their scheduled dates.</p> */}
+      {failure ? <ErrorBox text={failure} retry={() => setRetry(value => value + 1)} />
+        : !evidence ? <Loading label="Loading dated stock evidence" />
+        : !evidence.analysis ? <Empty>No dated stock evidence is available for this run.</Empty>
+        : evidence.analysis.run_id !== analysis.run_id ? <ErrorBox text="The dated stock evidence is for a different analysis run. Refresh the analysis to continue."
+          retry={() => { setRetry(value => value + 1); refresh() }} />
+        : <DatedStockEvidence evidence={evidence} section="chart" />}
+    </Panel>
+    {ready && <Panel><DatedStockEvidence evidence={evidence} section="table" /></Panel>}
+  </div>
 }
 
 function Impact({ analysis, item, prices, stock, schedules, status, refresh }: {
@@ -77,16 +81,24 @@ function Impact({ analysis, item, prices, stock, schedules, status, refresh }: {
   </Panel>
   const oldPrice = prices.find(row => row.part_number === item.oldPart)?.unit_price
   const newPrice = prices.find(row => row.part_number === item.newPart)?.unit_price
-  const firstNegative = analysis.projection.find(period => period.new_stock < 0)
-  const columns: Column<Analysis['projection'][number]>[] = [
-    { id: 'week', label: 'Week', value: x => x.week, numeric: true },
-    { id: 'start', label: 'Starts', value: x => x.starts, render: x => date(x.starts) },
-    ...(['old_stock', 'new_stock', 'old_po_receipts', 'new_po_receipts', 'old_demand', 'new_demand'] as const).map(key =>
-      ({ id: key, label: human(key), value: (x: Analysis['projection'][number]) => x[key], numeric: true })),
-    { id: 'effective', label: 'Effectivity', value: x => x.effectivity ? 'Effective date' : '' },
-  ]
+  const firstShortage = analysis.projection.find(period => (period.new_shortage ?? -(period.new_min_stock ?? 0)) > 0)
+  const cutover = analysis.effective_date_check
   return <div className="space-y-4">
     <ImpactStockPanel key={analysis.run_id} id={item.id} revision={item.revision} analysis={analysis} status={status} refresh={refresh} />
+    <Panel title="Effective date check" action={cutover && <Badge value={cutover.new_shortage > 0 ? 'Cutover supply issue' : 'Cutover demand covered'} />}>
+      {cutover ? <DetailGrid pairs={[
+        ['Effective date', date(cutover.date)],
+        ['Old-part closing balance', number(cutover.old_closing)],
+        ['New-part opening balance', number(cutover.new_opening)],
+        ['New-part PO receipts at cutover', number(cutover.new_po_receipts)],
+        ['New-part demand at cutover', number(cutover.new_demand)],
+        ['New-part closing balance', number(cutover.new_closing)],
+        ['New-part shortage at cutover', cutover.new_shortage > 0
+          ? <strong className="text-red-800">{number(cutover.new_shortage)}</strong> : number(0)],
+        ['Next new-part PO', cutover.next_po
+          ? `${date(cutover.next_po.due_date)} · ${number(cutover.next_po.open_quantity)} open units` : 'No open PO after cutover'],
+      ]} /> : <Empty>Effective-date balances are unavailable for this analysis run.</Empty>}
+    </Panel>
     <div className="grid gap-4 xl:grid-cols-2">
       <Panel title="Stock exposure"><DetailGrid pairs={[
         ['Current old-part inventory', number(stock[0]?.on_hand)], ['Current reserved', number(stock[0]?.reserved)],
@@ -97,40 +109,46 @@ function Impact({ analysis, item, prices, stock, schedules, status, refresh }: {
       <Panel title="Shortage risk"><DetailGrid pairs={[
         ['Current new-part stock', number(stock[1]?.on_hand)], ['Projected requirement', number(analysis.projection.reduce((sum, row) => sum + row.new_demand, 0))],
         ['Projected incoming supply', number(analysis.projection.reduce((sum, row) => sum + row.new_po_receipts, 0))],
-        ['Projected shortage', number(analysis.new_shortage_quantity)], ['First negative week', date(firstNegative?.starts)],
+        ['Peak projected shortage', number(analysis.new_shortage_quantity)],
+        ['First shortage week', firstShortage ? date(firstShortage.starts) : analysis.new_shortage_quantity > 0 ? 'Unavailable' : 'None'],
         ['Shortage probability', new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(analysis.new_shortage_probability)],
       ]} /></Panel>
       <Panel title="Lead-time check"><DetailGrid pairs={[
         ['Required delivery date', date(item.proposed_effective_date)],
         ['First open PO delivery', date(schedules.filter(row => row.part_number === item.newPart && row.status === 'open' && Number(row.open_quantity) > 0)
           .map(row => String(row.due_date)).sort()[0])],
-        ['Feasibility', analysis.conflicts.find(row => row.rule_id === 'LEAD_TIME_EXCEEDS_EFFECTIVITY')?.message ?? 'No lead-time conflict recorded'],
+        ['Supplier lead-time feasibility', analysis.conflicts.find(row => row.rule_id === 'LEAD_TIME_EXCEEDS_EFFECTIVITY')?.message ?? 'No lead-time conflict recorded'],
       ]} /></Panel>
       <Panel title="Cost impact"><DetailGrid pairs={[
         ['Old-part unit price', typeof oldPrice === 'number' ? money(oldPrice) : 'Awaiting finance input'],
         ['New-part unit price', typeof newPrice === 'number' ? money(newPrice) : 'Awaiting finance input'],
         ['New-part excess value', money(analysis.exposure.new_excess_value)],
-        ['Stock disposal cost', 'Awaiting finance input'], ['PO cancellation or deferral cost', 'Awaiting finance input'],
+        ['Estimated material cost', typeof newPrice === 'number' ? money(analysis.projection.reduce((sum, row) => sum + row.new_demand, 0) * newPrice) : 'Awaiting finance input'],
+        ['Material value at risk', money(analysis.exposure.old_obsolete_value)],
       ]} /></Panel>
     </div>
-    <Panel title="Weekly netting">
-      <p className="mb-3 text-sm text-slate-600">Uses the analysis demand forecast and shifts demand to the new part at cutover.</p>
-      <Table rows={analysis.projection} columns={columns} getKey={row => row.week}
-        exportName={`ecr-${item.id}-projection.csv`} settings={false} />
-    </Panel>
-    <Panel title="Scenarios"><Table rows={analysis.scenarios} getKey={x => x.id} settings={false} columns={[
-      { id: 'name', label: 'Scenario', value: x => `${x.id} · ${x.label}` }, { id: 'score', label: 'Score', value: x => x.score, numeric: true },
-      { id: 'shortage', label: 'Shortage quantity', value: x => x.shortage_quantity, numeric: true },
-      { id: 'cost', label: 'Action cost', value: x => x.action_cost, render: x => money(x.action_cost) },
-      { id: 'eligible', label: 'Feasibility', value: x => x.eligible ? 'Eligible' : 'Unavailable' },
-    ]} /></Panel>
-    <Panel title="Constraint conflicts">
-      {analysis.conflicts.length ? <ul className="divide-y">{analysis.conflicts.map((conflict, index) => <li key={index} className="py-3 text-sm">
-        <div className="flex items-center gap-2 font-medium"><Badge value={conflict.severity} />{conflict.message}</div>
-        <p className="mt-1 text-slate-600">{conflict.recommendation}</p>
-      </li>)}</ul> : <Empty>No conflicts recorded for this run.</Empty>}
-    </Panel>
   </div>
+}
+
+function conflictDetails(conflict: Conflict, analysis: Analysis): { title: string; context?: string } {
+  switch (conflict.rule_id) {
+    case 'DATE_BLACKOUT':
+      return { title: 'Blackout window', context: `Proposed cutover is ${date(analysis.proposed_effective_date)}.` }
+    case 'CONTRADICTORY_CHANGE':
+      return { title: 'Overlapping ECR', context: `Both requests affect ${analysis.old_part}.` }
+    case 'NEW_PART_SHORTAGE':
+      return { title: 'Replacement part shortage', context: `Peak projected shortage for ${analysis.new_part} is ${number(analysis.new_shortage_quantity)} units.` }
+    case 'LEAD_TIME_EXCEEDS_EFFECTIVITY': {
+      const days = (Date.parse(analysis.proposed_effective_date) - Date.parse(analysis.as_of)) / 86_400_000
+      return { title: 'Supplier lead time', context: days < 0
+        ? `The proposed cutover of ${date(analysis.proposed_effective_date)} has passed as of the analysis date.`
+        : `There ${days === 1 ? 'is 1 day' : `are ${number(days)} days`} from the analysis date to the proposed cutover.` }
+    }
+    case 'SUPPLIER_ON_TIME_BELOW_80':
+      return { title: 'Supplier delivery reliability', context: `This supplier is linked to ${analysis.new_part}.` }
+    default:
+      return { title: human(conflict.rule_id.toLowerCase()) }
+  }
 }
 
 export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onReport, onReviewStarted }: {
@@ -235,7 +253,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
       } else if (action === 'ready') {
         onReport(await resource.ready(target))
         setNotice('Revision marked ready for analysis.')
-        if (activePage.current === pageKey) navigate(ecrHref(target.id, 'impact'))
+        if (activePage.current === pageKey) navigate(ecrHref(target.id, 'constraints'))
       } else {
         setJob(target.id, 'Processing')
         await resource.analyze(target)
@@ -294,27 +312,15 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
         </div>
         {item.engineering_reply && <p className="mt-4 break-words text-sm">Engineering reply: {item.engineering_reply}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
-          {canEdit && ['submitted', 'under_review'].includes(item.status) &&
-            <button type="button" className={button} onClick={() => setQuery('')}>Ask Engineering a question</button>}
           <div className="ml-auto flex flex-wrap justify-end gap-2">
             {canEdit && <button type="button" className={button} disabled={!canSubmitFromOverview}
               title={!reachedReport ? 'Reach the Resource Report through Next stage in Impact Analysis to enable submission' : undefined}
               onClick={() => navigate(ecrHref(item.id, 'report') + '?submit=1')}>Submit to Planner</button>}
-            {returned ? <p className="text-sm">Awaiting clarification from Engineering.</p>
-              : <button type="button" className={primary} disabled={busy || (overview.demo && stage === 'pending-review')}
+            {!returned && <button type="button" className={primary} disabled={busy || (overview.demo && stage === 'pending-review')}
                 onClick={() => stage === 'pending-review' ? void perform('review', item) : navigate(ecrHref(item.id, 'readiness'))}>Next stage</button>}
           </div>
         </div>
       </Panel>
-      {query !== null && <Dialog title="Return revision to Engineering" close={() => setQuery(null)}>
-        <label>Question for ECM<textarea className="block w-full rounded border p-2" value={query} maxLength={10000} onChange={event => setQuery(event.target.value)} /></label>
-        <button className={primary} disabled={busy || !query.trim()} onClick={async () => {
-          setBusy(true)
-          try { await resource.returnQuery(item, query); setQuery(null); refresh() }
-          catch (failure) { setError(errorMessage(failure)) }
-          finally { setBusy(false) }
-        }}>Send question</button>
-      </Dialog>}
     </>}
     {tab === 'readiness' && <Panel title="Dataset checklist">
       {!readiness && !overview.demo && !dataError && <Loading label="Checking both affected parts" />}
@@ -335,7 +341,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
       <div className="mt-4 flex justify-end border-t border-slate-200 pt-4">
         <button type="button" className={primary} disabled={!canAdvanceFromReadiness}
           title={!canAdvanceFromReadiness ? 'Complete the required data checks before continuing' : undefined}
-          onClick={() => submitted || item.report?.ready_for_analysis ? navigate(ecrHref(item.id, 'impact')) : setConfirm('ready')}>Next stage</button>
+          onClick={() => submitted || item.report?.ready_for_analysis ? navigate(ecrHref(item.id, 'constraints')) : setConfirm('ready')}>Next stage</button>
       </div>
     </Panel>}
     {tab === 'constraints' && <>
@@ -351,9 +357,19 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
           { id: 'supplier', label: 'Supplier', value: x => String(x.supplier_code) }, { id: 'part', label: 'Material', value: x => String(x.part_number) },
           { id: 'reason', label: 'Restriction reason', value: x => String(x.reason) },
         ]} empty="No restrictions recorded for the replacement parts." /></Panel>
-      <Panel title="Identified conflicts">{analysis?.conflicts.length
-        ? <ul className="divide-y">{analysis.conflicts.map((conflict, index) => <li key={index} className="py-2 text-sm"><Badge value={conflict.severity} /> <span>{conflict.message}</span></li>)}</ul>
-        : <Empty>{analysis ? 'No conflicts in the current analysis.' : 'Run analysis to check identified conflicts.'}</Empty>}</Panel>
+      <Panel title="Constraint conflicts" action={<Badge value={status} />}>
+        {analysis?.conflicts.length ? <ul className="divide-y">{analysis.conflicts.map((conflict, index) => {
+          const { title, context } = conflictDetails(conflict, analysis)
+          return <li key={index} className="space-y-1 py-3 text-sm">
+            <div className="flex items-start gap-2"><Badge value={conflict.severity} /><h3 className="font-semibold">{title}</h3></div>
+            <p>{conflict.message} {context}</p>
+            <p className="text-slate-600"><strong className="font-medium">Next step</strong> · {conflict.recommendation}</p>
+          </li>
+        })}</ul> : <Empty>{analysis ? 'No conflicts recorded for this run.' : 'Run impact analysis to check for conflicts.'}</Empty>}
+      </Panel>
+      <div className="flex justify-end">
+        <button type="button" className={primary} onClick={() => navigate(ecrHref(item.id, 'impact'))}>Next stage</button>
+      </div>
     </>}
     {tab === 'impact' && <>
       <Impact analysis={analysis} item={item} prices={prices} stock={stock} schedules={orders} status={status} refresh={refresh} />
