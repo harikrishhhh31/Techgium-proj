@@ -106,6 +106,8 @@ def _ecr_to_dict(ecr: EngineeringChangeRequest):
         'new_part_number': ecr.new_part.part_number if ecr.new_part else None,
         'effective_date': ecr.effective_date.isoformat() if ecr.effective_date else None,
         'reason': ecr.reason, 'status': ecr.status, 'requested_by': ecr.requested_by,
+        'priority': (ecr.extracted_data or {}).get('priority', 'Medium'),
+        'risk_notes': (ecr.extracted_data or {}).get('risk_notes'),
         'created_at': ecr.created_at.isoformat() if ecr.created_at else None,
         'extracted_data': ecr.extracted_data
     }
@@ -165,6 +167,7 @@ def submit_ecr(ecr_id: int, db: Session = Depends(get_db)):
     if module_id:
         change_workflow.update_ecr_status(module_id, change_workflow.Status.SUBMITTED, db=db, actor=actor)
     elif ecr.old_part_id and ecr.new_part_id:
+        meta = ecr.extracted_data or {}
         change_payload = {
             "title": ecr.title,
             "reason": ecr.reason or ecr.description or ecr.title,
@@ -173,13 +176,12 @@ def submit_ecr(ecr_id: int, db: Session = Depends(get_db)):
             "new_part_id": ecr.new_part_id,
             "proposed_effective_date": str(ecr.effective_date or "2026-12-30"),
             "requester": ecr.requested_by or "Change Control",
-            "priority": "Medium",
+            "priority": meta.get('priority') or "Medium",
+            "risk_notes": meta.get('risk_notes'),
         }
         created = change_workflow.create_ecr(change_payload, db=db, actor=actor)
         change_workflow.update_ecr_status(created["id"], change_workflow.Status.SUBMITTED, db=db, actor=actor)
-        meta = ecr.extracted_data or {}
-        meta['module_ecr_id'] = created["id"]
-        ecr.extracted_data = meta
+        ecr.extracted_data = {**(ecr.extracted_data or {}), 'module_ecr_id': created["id"]}
 
     ecr.status = 'submitted'
     db.commit()
@@ -218,6 +220,7 @@ def update_ecr(ecr_id: int, payload: ECRUpdate, db: Session = Depends(get_db)):
     ecr.effective_date = payload.effective_date
     ecr.reason = payload.reason
     ecr.requested_by = payload.requested_by
+    ecr.extracted_data = {**(ecr.extracted_data or {}), 'priority': payload.priority, 'risk_notes': payload.risk_notes}
 
     module_id = (ecr.extracted_data or {}).get('module_ecr_id')
     if module_id and old_part and new_part:
@@ -232,7 +235,8 @@ def update_ecr(ecr_id: int, payload: ECRUpdate, db: Session = Depends(get_db)):
                 "new_part_id": new_part.id,
                 "proposed_effective_date": str(payload.effective_date or "2026-12-30"),
                 "requester": payload.requested_by or "Change Control",
-                "priority": "Medium",
+                "priority": payload.priority,
+                "risk_notes": payload.risk_notes,
             }
             change_workflow.edit_ecr(module_id, change_payload, db=db, actor=actor)
         except Exception:
@@ -277,7 +281,7 @@ def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
         reason=payload.reason,
         status=status,
         requested_by=payload.requested_by,
-        extracted_data={'source': 'manual'}
+        extracted_data={'source': 'manual', 'priority': payload.priority, 'risk_notes': payload.risk_notes}  # JSON: legacy table has no migration path
     )
     db.add(ecr)
     db.commit()
@@ -294,14 +298,13 @@ def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
                 "new_part_id": new_part.id,
                 "proposed_effective_date": str(payload.effective_date or "2026-12-30"),
                 "requester": payload.requested_by or "Change Control",
-                "priority": "Medium",
+                "priority": payload.priority,
+                "risk_notes": payload.risk_notes,
             }
             created = change_workflow.create_ecr(change_payload, db=db, actor=actor)
             if status == 'submitted':
                 change_workflow.update_ecr_status(created["id"], change_workflow.Status.SUBMITTED, db=db, actor=actor)
-            meta = ecr.extracted_data or {}
-            meta['module_ecr_id'] = created["id"]
-            ecr.extracted_data = meta
+            ecr.extracted_data = {**(ecr.extracted_data or {}), 'module_ecr_id': created["id"]}
             db.commit()
             db.refresh(ecr)
     except Exception:

@@ -29,7 +29,7 @@ export default function ChangeControl() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
-  const [form, setForm] = useState({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', requested_by: 'Change Control' })
+  const [form, setForm] = useState({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', priority: 'Medium', risk_notes: '', requested_by: 'Change Control' })
   const [extractText, setExtractText] = useState('Replace ECM-DEMO-03-OLD Motor Housing V1 with ECM-DEMO-03-NEW Motor Housing V2 on 2026-12-30 because of quality issues and thermal performance improvement.')
   const [extracting, setExtracting] = useState(false)
   const [extracted, setExtracted] = useState<any>(null)
@@ -48,7 +48,7 @@ export default function ChangeControl() {
     try {
       await api.post('/ecrs', { ...form, status, effective_date: form.effective_date || null, old_part_number: form.old_part_number || null, new_part_number: form.new_part_number || null })
       setMsg(status === 'draft' ? 'ECR saved in My ECRs as a draft.' : 'ECR submitted to Resource Planning.')
-      setForm({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', requested_by: 'Change Control' })
+      setForm({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', priority: 'Medium', risk_notes: '', requested_by: 'Change Control' })
       await load()
     } catch (err: any) { setError(err.message) }
   }
@@ -159,10 +159,16 @@ export default function ChangeControl() {
                 {parts.map(p => <option key={p.id} value={p.part_number}>{p.part_number} - {p.name}</option>)}
               </datalist>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-slate-600 mb-1">Effective date</label>
                 <input type="date" className="w-full border rounded p-2" value={form.effective_date} onChange={e=>setForm({...form,effective_date:e.target.value})} />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">Priority</label>
+                <select className="w-full border rounded p-2" value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})}>
+                  {['Low', 'Medium', 'High', 'Critical'].map(p => <option key={p} value={p}>{p}</option>)}
+                </select>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Requested by</label>
@@ -176,6 +182,10 @@ export default function ChangeControl() {
             <div>
               <label className="block text-slate-600 mb-1">Description</label>
               <textarea className="w-full border rounded p-2 min-h-[80px]" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} />
+            </div>
+            <div>
+              <label className="block text-slate-600 mb-1">Risk notes</label>
+              <textarea className="w-full border rounded p-2 min-h-[60px]" value={form.risk_notes} onChange={e=>setForm({...form,risk_notes:e.target.value})} />
             </div>
             <div className="flex items-center gap-3">
               <button type="submit" className="px-4 py-2 bg-slate-800 text-white rounded hover:bg-slate-900">Create ECR</button>

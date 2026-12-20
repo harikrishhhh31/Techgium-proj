@@ -15,7 +15,7 @@ export default function ECRDetail() {
   const [msg, setMsg] = useState<string | null>(null)
   const [form, setForm] = useState({
     title: '', description: '', old_part_number: '', new_part_number: '',
-    effective_date: '', reason: '', requested_by: 'Change Control'
+    effective_date: '', reason: '', priority: 'Medium', risk_notes: '', requested_by: 'Change Control'
   })
 
   const load = async () => {
@@ -30,6 +30,8 @@ export default function ECRDetail() {
         new_part_number: e.new_part_number || '',
         effective_date: e.effective_date || '',
         reason: e.reason || '',
+        priority: e.priority || 'Medium',
+        risk_notes: e.risk_notes || '',
         requested_by: e.requested_by || 'Change Control',
       })
     } catch (err: any) { setError(err.message) }
@@ -123,6 +125,12 @@ export default function ECRDetail() {
             <input type="date" className="w-full border rounded p-2" value={form.effective_date} disabled={!isDraft} onChange={e => setForm({ ...form, effective_date: e.target.value })} />
           </label>
           <label className="block">
+            <span className="block text-slate-600 mb-1">Priority</span>
+            <select className="w-full border rounded p-2" value={form.priority} disabled={!isDraft} onChange={e => setForm({ ...form, priority: e.target.value })}>
+              {['Low', 'Medium', 'High', 'Critical'].map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </label>
+          <label className="block">
             <span className="block text-slate-600 mb-1">Requested by</span>
             <input className="w-full border rounded p-2" value={form.requested_by} disabled={!isDraft} onChange={e => setForm({ ...form, requested_by: e.target.value })} />
           </label>
@@ -133,6 +141,10 @@ export default function ECRDetail() {
           <label className="block md:col-span-2">
             <span className="block text-slate-600 mb-1">Description</span>
             <textarea className="w-full border rounded p-2 min-h-[100px]" value={form.description} disabled={!isDraft} onChange={e => setForm({ ...form, description: e.target.value })} />
+          </label>
+          <label className="block md:col-span-2">
+            <span className="block text-slate-600 mb-1">Risk notes</span>
+            <textarea className="w-full border rounded p-2 min-h-[80px]" value={form.risk_notes} disabled={!isDraft} onChange={e => setForm({ ...form, risk_notes: e.target.value })} />
           </label>
         </div>
         {!isDraft && <p className="mt-4 text-sm text-slate-500">This ECR has been submitted and can no longer be edited here.</p>}
