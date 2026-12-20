@@ -13,6 +13,9 @@ import type { AnalysisJob } from './QueueDashboard'
 import { ReportList } from './Reports'
 import { Empty, ErrorBox, Icon, Loading, button, ecrHref, input, resourcePath } from './ui'
 
+const showDashboard = false
+const workspaceHome = showDashboard ? resourcePath : resourcePath + '/queue/all'
+
 const navigation = [
   { label: 'Dashboard', icon: 'dashboard', to: '' },
   { label: 'ECR Queue', icon: 'queue', children: Object.entries(queueFilters).map(([key, label]) => ({ label, to: `/queue/${key}` })) },
@@ -22,7 +25,7 @@ const navigation = [
   { label: 'Resource Reports', icon: 'report', children: [{ label: 'All Reports', to: '/reports/all' }, { label: 'Draft Reports', to: '/reports/draft' }, { label: 'Submitted Reports', to: '/reports/submitted' }] },
   { label: 'Planner Decisions', icon: 'decision', to: '/planner-decisions' },
   { label: 'Activity History', icon: 'history', to: '/activity-history' },
-]
+].filter(item => showDashboard || item.to !== '')
 
 const menuClasses = ({ isActive }: { isActive: boolean }) => `flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm
   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${isActive ? 'bg-white/15 font-medium text-white' : 'text-blue-100 hover:bg-white/10'}`
@@ -202,7 +205,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
-              <Link to={resourcePath} className="hover:text-brand-700">Resource Planning</Link>
+              <Link to={workspaceHome} className="hover:text-brand-700">Resource Planning</Link>
               {header.group && <><Icon name="chevron" className="h-3 w-3" /><Link to={resourcePath + header.trail} className="hover:text-brand-700">{header.group}</Link></>}
             </nav>
             <h1 className="truncate text-xl font-semibold">{header.title}</h1>
@@ -223,7 +226,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
             Preview data. The Resource workspace API is unavailable. Changes are disabled.
           </div>}
           {overview && <Routes>
-            <Route index element={<Dashboard overview={overview} />} />
+            <Route index element={showDashboard ? <Dashboard overview={overview} /> : <Navigate to={workspaceHome} replace />} />
             <Route path="queue/:filter" element={<QueueRoute overview={overview} jobs={jobs} />} />
             <Route path="data/:kind" element={<DatasetRoute overview={overview} refresh={refresh} />} />
             <Route path="constraints/:kind" element={<ConstraintRoute overview={overview} refresh={refresh} />} />
@@ -234,7 +237,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
             <Route path="ecrs/:id/:tab" element={<EcrWorkspace overview={overview} subject={subject} jobs={jobs}
               setJob={setJob} refresh={refresh} onReport={rememberReport} onReviewStarted={rememberReviewStart} />} />
             <Route path="ecrs/:id" element={<Navigate to="overview" replace />} />
-            <Route path="*" element={<Empty action={<Link to={resourcePath} className="text-brand-700 underline">Return to Dashboard</Link>}>
+            <Route path="*" element={<Empty action={<Link to={workspaceHome} className="text-brand-700 underline">{showDashboard ? 'Return to Dashboard' : 'Return to ECR Queue'}</Link>}>
               This Resource Planning page is unavailable.</Empty>} />
           </Routes>}
         </div>
