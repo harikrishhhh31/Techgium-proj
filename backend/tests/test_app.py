@@ -245,6 +245,17 @@ def test_what_if_changes_result(client):
     assert stressed['forecast']['lead_time_delta_days'] == 14
 
 
+def test_ecm_data_management_is_read_only(change_client):
+    base = "/api/resource-planning"
+    assert change_client.get(f"{base}/datasets").status_code == 200
+    assert change_client.get(f"{base}/datasets/part-master").status_code == 200
+    files = {"file": ("parts.csv", b"part_number,name\nFORBIDDEN,New part\n", "text/csv")}
+    assert change_client.post(f"{base}/uploads/part-master", files=files).status_code == 403
+    assert change_client.post(f"{base}/uploads/part-master/validate", files=files).status_code == 403
+    assert change_client.put(f"{base}/constraints", json={}).status_code == 403
+    assert change_client.put(f"{base}/supplier-restrictions", json={}).status_code == 403
+
+
 def test_extract_and_create_ecr(change_client):
     text = 'Replace CMP-2001 Motor Housing V1 with CMP-2001B Motor Housing V2 on 2027-01-15 because of quality issues.'
     r = change_client.post('/api/ecrs/extract', json={'text': text})
@@ -583,8 +594,13 @@ def test_resource_clarification_and_finalization_across_signed_in_roles(sample_d
     question = {"question": "Is the cutover date fixed?"}
     answer = {"answer": "The proposed date is fixed."}
     try:
+        start_path = f"{original}/start-review"
+        assert planner.post(start_path).status_code == 403
+        assert engineering.post(start_path).status_code == 403
+        assert resource.post(start_path).status_code == 200
         assert planner.post(f"{original}/query", json=question).status_code == 403
         assert resource.post(f"{original}/query", json=question).json()["status"] == "returned"
+        assert resource.post(start_path).status_code == 409
         assert engineering.get(f"{change}/feedback").json()[-1]["comment"] == question["question"]
         assert resource.post(f"{change}/revisions/1/reply", json=answer).status_code == 403
         assert engineering.post(f"{change}/revisions/1/reply", json=answer).json()["revision"] == 2
@@ -604,6 +620,7 @@ def test_resource_clarification_and_finalization_across_signed_in_roles(sample_d
         })
         assert response.status_code == 200, response.text
         assert planner.get(review).json()["resource_report"] == response.json()
+        assert resource.post(f"{revised}/start-review").status_code == 409
         assert planner.get(f"{revised}/assessment").json()["analysis"]["run_id"] == draft["analysis_reference"]["run_id"]
         assert resource.get(f"{original}/report").json()["status"] == "draft"
     finally:

@@ -50,6 +50,10 @@ export type Analysis = {
   run_id: number; snapshot_id?: string; horizon_weeks?: number; as_of: string; created_at?: string; new_shortage_quantity: number; old_shortage_quantity: number
   new_shortage_probability: number; proposed_effective_date: string; old_part: string; new_part: string
   affected_assemblies: string[]; recommended_scenario: string | null; conflicts: Conflict[]
+  effective_date_check?: {
+    date: string; old_closing: number; new_opening: number; new_po_receipts: number; new_demand: number
+    new_closing: number; new_shortage: number; next_po: { due_date: string; open_quantity: number } | null
+  } | null
   exposure: { old_obsolete_quantity: number; old_obsolete_value: number | null; new_excess_quantity: number; new_excess_value: number | null }
   projection: { week: number; starts: string; old_stock: number; new_stock: number; effectivity: boolean;
     old_opening?: number; new_opening?: number; old_shortage?: number; new_shortage?: number; old_min_stock?: number; new_min_stock?: number; old_po_receipts: number; new_po_receipts: number; old_demand: number; new_demand: number }[]
@@ -61,6 +65,7 @@ export type Decision = {
 }
 export type Ecr = {
   engineering_reply?: string
+  resource_review_started_at?: string | null
   id: number; title: string; reason: string; change_type: string; old_part_id: number; new_part_id: number
   proposed_effective_date: string; requester: string; priority: string; status: string; revision: number; updated_at: string
   affected_products?: string[]; expected_benefit?: string | null; customer_or_market_basis?: string | null
@@ -68,7 +73,7 @@ export type Ecr = {
 }
 export type Assessment = {
   build_requirements?: Row[]
-  dated_balances?: { date: string; old_balance: number; new_balance: number; new_shortage: number; new_buffer_gap: number }[]
+  dated_balances?: { date: string; old_balance: number; new_balance: number; old_demand?: number; new_demand?: number; old_supply?: number; new_supply?: number; new_shortage: number; new_buffer_gap: number }[]
   ecr: Ecr; analysis: Analysis | null; parts: (Row | null)[]; part_names: Record<string, string>
   bom: Row[]; inventory: Row[]; orders: Row[]; suppliers: Row[]; restrictions: Row[]; prices: Row[]
   constraints: Constraint[]; part_suppliers: Record<string, string[]>; currency: string | null; has_planning_data: boolean
@@ -131,6 +136,8 @@ export const resource = {
     return { items, parts, counts, activities, constraints, decisions, reports, demo: false }
   },
   templates: (signal?: AbortSignal) => api.get<Record<Dataset, string[]>>(`${base}/templates`, signal),
+  startReview: (ecr: Pick<Ecr, 'id' | 'revision'>) =>
+    api.post<{ resource_review_started_at: string }>(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/start-review`, {}),
   returnQuery: (ecr: Ecr, question: string) => api.post(`${base}/ecrs/${ecr.id}/revisions/${ecr.revision}/query`, { question }),
   dataset: (kind: Dataset, demo: boolean, signal?: AbortSignal) =>
     demo ? Promise.resolve(demoDataset(kind)) : api.get<Row[]>(`${base}/datasets/${kind}`, signal),

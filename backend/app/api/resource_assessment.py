@@ -12,6 +12,11 @@ router = APIRouter(prefix="/resource-planning", tags=["resource-planning"],
                    dependencies=[resource.resource_writer])
 
 
+@router.post("/ecrs/{ecr_id}/revisions/{revision}/start-review", summary="Start Resource review of an ECR revision")
+def start_review(ecr_id: int, revision: int, db: resource.Db, actor: resource.Actor):
+    return {"resource_review_started_at": change.start_resource_review(ecr_id, revision, db=db, actor=actor)}
+
+
 @router.post("/ecrs/{ecr_id}/revisions/{revision}/query", summary="Return a revision with a question for Engineering")
 def return_query(ecr_id: int, revision: int, db: resource.Db, actor: resource.Actor,
                  question: str = Body(embed=True, min_length=1, max_length=10000)):

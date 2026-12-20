@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from app.modules.analysis.engine import calculate, find_conflicts, score_scenario
+from app.modules.analysis.engine import calculate, effective_date_from_snapshot, find_conflicts, score_scenario
 
 AS_OF = date(2026, 3, 2)
 ECR = {"id": 1, "old_part_id": 1, "new_part_id": 2, "proposed_effective_date": "2026-03-09"}
@@ -54,6 +54,39 @@ def test_netting_exposure_and_effectivity(snapshot):
     assert result["new_shortage_quantity"] == 1
     assert result["new_shortage_probability"] == 1
     assert result["scenarios"][0]["shortage_quantity"] == 0
+
+
+@pytest.mark.parametrize(("same_day_receipts", "closing", "shortage"), [(0, -10, 10), (10, 0, 0), (15, 5, 0)])
+def test_effective_date_uses_daily_netting(snapshot, same_day_receipts, closing, shortage):
+    snapshot["inventory"][1].update(on_hand=20, reserved=10)
+    snapshot["demand"][1]["quantity"] = 15
+    snapshot["demand"][2]["quantity"] = 5
+    lines = snapshot["open_pos"][0]["schedule_lines"]
+    lines[:] = [
+        {"due_date": "2026-03-10", "open_quantity": 10},
+        {"due_date": "2026-03-10", "open_quantity": 20},
+        {"due_date": "2026-03-11", "open_quantity": 50},
+    ]
+    if same_day_receipts:
+        lines.append({"due_date": ECR["proposed_effective_date"], "open_quantity": same_day_receipts})
+
+    result = calculate(ECR, snapshot, [], AS_OF, 4, 17)
+    check = result["effective_date_check"]
+    assert check == {
+        "date": "2026-03-09", "old_closing": 6, "new_opening": 10, "new_po_receipts": same_day_receipts,
+        "new_demand": 20, "new_closing": closing, "new_shortage": shortage,
+        "next_po": {"due_date": "2026-03-10", "open_quantity": 30},
+    }
+    assert effective_date_from_snapshot({"ecr": ECR, "resource": snapshot}, AS_OF, 4) == check
+    assert result["projection"][1]["new_shortage"] == shortage
+    assert result["projection"][1]["new_stock"] > 0
+
+
+@pytest.mark.parametrize("effective", ["2026-03-01", "2026-03-30"])
+def test_effective_date_outside_horizon_has_no_check(snapshot, effective):
+    ecr = {**ECR, "proposed_effective_date": effective}
+    assert calculate(ecr, snapshot, [], AS_OF, 4, 17)["effective_date_check"] is None
+    assert effective_date_from_snapshot({"ecr": ecr, "resource": snapshot}, AS_OF, 4) is None
 
 
 @pytest.mark.parametrize("rule", [

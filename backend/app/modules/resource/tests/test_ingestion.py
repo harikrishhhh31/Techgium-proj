@@ -93,7 +93,11 @@ def test_purchase_orders_validate_suppliers_and_keep_schedule_lines(store):
     second = b"PO-1,2,NEW,SUP,2026-12-01,2027-02-01,4,0,open\n"
     with pytest.raises(HTTPException) as exc:
         api.ingest_csv("po", header + first, "orders.csv", "resource", db=db)
-    assert exc.value.detail["errors"][0]["field"] == "supplier_code"
+    issue, = exc.value.detail["errors"]
+    assert (issue["row"], issue["field"], issue["value"]) == (2, "supplier_code", "SUP")
+    assert issue["code"] == "unknown_supplier"
+    assert issue["expected"] == "Existing supplier code"
+    assert "import it in Suppliers first" in issue["message"]
     api.ingest_csv("supplier", b"supplier_code,name,lead_time_days,on_time_rate\nSUP,Supplier,10,0.8\n",
                    "suppliers.csv", "resource", db=db)
     receipt = api.ingest_csv("po", header + first + second, "orders.csv", "resource", db=db)
@@ -101,6 +105,37 @@ def test_purchase_orders_validate_suppliers_and_keep_schedule_lines(store):
     order, = api.list_open_pos(db=db)
     assert [line["open_quantity"] for line in order["schedule_lines"]] == [8, 4]
     assert api.get_snapshot(db=db)["part_suppliers"]["NEW"] == ["SUP"]
+
+
+def test_csv_trims_values_before_preview_and_import(store):
+    db, api = store.db, store.api
+    api.ingest_csv("supplier", b'supplier_code,name,lead_time_days,on_time_rate\n SUP ,"  Example  Supplier  ", 10 , 0.8 \n',
+                   "suppliers.csv", "resource", db=db)
+    assert api.list_dataset("supplier", db=db)[0]["name"] == "Example  Supplier"
+    content = (
+        b"po_number,schedule_line,part_number,supplier_code,order_date,due_date,quantity,received_quantity,status\n"
+        b' PO-1 , 1 , NEW , SUP ," 2026-12-01 ", 2027-01-01 , 10 , 2 ,\topen \n'
+    )
+    preview = api.preview_csv("po", content, "orders.csv", "resource", db=db)
+    row, = preview["preview"]
+    assert (row["po_number"], row["order_date"], row["status"]) == ("PO-1", "2026-12-01", "open")
+    api.ingest_csv("po", content, "orders.csv", "resource", db=db)
+    order, = api.list_open_pos(db=db)
+    line, = order["schedule_lines"]
+    assert order["supplier_code"] == "SUP"
+    assert (line["due_date"], line["open_quantity"]) == ("2027-01-01", 8)
+
+
+@pytest.mark.parametrize(("old", "new"), [("UNKNOWN", "NEW"), ("OLD", "UNKNOWN")])
+def test_ecr_submission_does_not_create_missing_parts(store, old, new):
+    from app.api.routes import create_ecr
+    from app.schemas.schemas import ECRCreate
+
+    with pytest.raises(HTTPException) as exc:
+        create_ecr(ECRCreate(title="Replace a part", old_part_number=old, new_part_number=new), db=store.db)
+    assert exc.value.status_code == 422
+    assert "UNKNOWN" in exc.value.detail
+    assert {row["part_number"] for row in store.api.list_dataset("part-master", db=store.db)} == {"OLD", "NEW"}
 
 
 @pytest.mark.parametrize("mapping", [

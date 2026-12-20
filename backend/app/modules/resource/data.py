@@ -219,7 +219,8 @@ def _read_csv(content: bytes, spec, keys: tuple[str, ...], db: Session, mapping:
                 continue
             raw = {field: cells[position] for field, position in positions.items()}
             try:
-                row = spec.model_validate(raw, context=context).model_dump(mode="json")
+                values = {field: value.strip() for field, value in raw.items()}
+                row = spec.model_validate(values, context=context).model_dump(mode="json")
             except ValidationError as exc:
                 for item in exc.errors(include_input=False, include_url=False):
                     field = item["loc"][0]
@@ -228,6 +229,9 @@ def _read_csv(content: bytes, spec, keys: tuple[str, ...], db: Session, mapping:
                     if item["type"] == "unknown_part":
                         issue["code"] = "unknown_part"
                         issue["expected"] = "Existing part number"
+                    elif item["type"] == "unknown_supplier":
+                        issue["code"] = "unknown_supplier"
+                        issue["expected"] = "Existing supplier code"
                     errors.append(issue)
                 continue
             natural_key = tuple(row[key] for key in keys)

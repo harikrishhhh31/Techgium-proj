@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -40,6 +40,16 @@ class ECRRevision(Base):
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     impact_summary: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     planner_decision: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ResourceReviewStart(Base):
+    __tablename__ = "resource_review_start"
+    __table_args__ = (ForeignKeyConstraint(["ecr_id", "revision"], ["ecr_revision.ecr_id", "ecr_revision.number"]),)
+
+    ecr_id: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    started_by: Mapped[str] = mapped_column(String(255))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ECRFeedback(Base):
