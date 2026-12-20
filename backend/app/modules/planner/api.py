@@ -169,7 +169,7 @@ def inbox(db: Db):
         conflicts = run["conflicts"] if run else []
         items.append({
             "ecr_id": ecr["id"], "revision": ecr["revision"], "status": ecr["status"],
-            "owner": ecr["requester"], "title": revision["fields"]["title"],
+            "current_owner": ecr.get("current_owner"), "owner": ecr["requester"], "title": revision["fields"]["title"],
             "effective_date": revision["fields"]["proposed_effective_date"], "active_conflicts": conflicts,
         })
     return sorted(items, key=lambda item: (

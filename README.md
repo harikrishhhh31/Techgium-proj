@@ -72,7 +72,7 @@ To initialize the configured database manually from the repository root, run:
 ```bash
 source /opt/myenv/bin/activate
 PYTHONPATH=backend python -m app.db.initialize
-```new
+```
 
 Both paths create missing tables and indexes and preserve existing data.
 Changes to existing tables require a separate migration.

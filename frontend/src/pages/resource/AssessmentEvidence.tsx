@@ -51,6 +51,19 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
   const exposureValue = run?.exposure.old_obsolete_value
 
   if (tab === 'Overview') return <div className="space-y-4">
+    {!!evidence.dated_balances?.length && <section>
+      <h3 className="font-semibold">Usable stock after dated receipts and demand</h3>
+      <div className="h-56" role="img" aria-label="Projected balances in units. The values are available below.">
+        <ResponsiveContainer><LineChart data={evidence.dated_balances.map(point => ({ ...point, day: Date.parse(point.date) }))}>
+          <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" type="number" domain={['dataMin', 'dataMax']} tickFormatter={value => new Date(value).toISOString().slice(5, 10)} />
+          <YAxis /><Tooltip labelFormatter={value => new Date(Number(value)).toISOString().slice(0, 10)} />
+          <ReferenceLine y={0} /><ReferenceLine x={Date.parse(ecr.proposed_effective_date)} label="Cutover" />
+          <Line type="stepAfter" dataKey="old_balance" name={partNumbers[0]} stroke="#475569" />
+          <Line type="stepAfter" dataKey="new_balance" name={partNumbers[1]} stroke="#2563eb" />
+        </LineChart></ResponsiveContainer>
+      </div>
+      <details><summary>Inspect dated quantities</summary><Rows rows={evidence.dated_balances} fields={['date', 'old_balance', 'new_balance', 'new_shortage', 'new_buffer_gap']} /></details>
+    </section>}
     <DetailGrid pairs={[
       ['ECR', `ECR-${ecr.id} · Revision ${ecr.revision}`], ['Title', ecr.title], ['Requester', ecr.requester],
       ['Reason', ecr.reason], ['Change type', ecr.change_type], ['Priority', ecr.priority],
@@ -82,6 +95,8 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
         ['Replacement', partNumbers.join(' → ')], ['Replacement quantity', unavailable]]} />
       {interactive && <input className={input} aria-label="Search affected assemblies" placeholder="Search by part or assembly"
         value={search} onChange={event => setSearch(event.target.value)} />}
+      {!!evidence.build_requirements?.length && <div><h4>Planned build requirements</h4><p>Assumes one replacement per old component. These quantities explain demand.</p>
+        <Rows rows={evidence.build_requirements} fields={['assembly_part', 'build_date', 'build_quantity', 'old_required', 'new_required', 'issue']} /></div>}
       <Rows rows={rows.filter(row => !interactive || Object.values(row).join(' ').toLowerCase().includes(search.toLowerCase()))}
         fields={['parent_part', 'parent_name', 'component_part', 'component_name', 'quantity']} />
       {assemblies.length > 0 && <div><h4 className="font-semibold">Assembly hierarchy</h4>{assemblies.map(assembly =>

@@ -10,7 +10,7 @@ from app.modules.analysis import api as analysis
 from app.modules.change import api as change
 from app.modules.resource import api as resource
 
-AUTHOR = {"sub": "demo-resource-engineering", "roles": ["change_manager"]}
+AUTHOR = {"sub": "change@dev.com", "roles": ["change_manager"]}
 ASSESSOR = "res@dev.com"
 
 # title, existing reference part, old stock, new stock, demand, supplier lead, PO days, risk, submitted
@@ -43,6 +43,8 @@ def seed_resource_assessments(db):
     start = date.today()
     master = {row["part_number"]: row for row in resource.list_dataset("part-master", db=db)}
     existing = {row["title"]: row for row in change.list_ecrs(db=db, requester_subject=AUTHOR["sub"])}
+    for row in change.list_ecrs(db=db, requester_subject="demo-resource-engineering"):
+        existing.setdefault(row["title"], row)
     for index, scenario in enumerate(SCENARIOS, 1):
         name, sample, old_qty, new_qty, demand, lead, due, risk, submit, recommendation = scenario
         title = f"[DEMO {index}] {name}"
@@ -66,6 +68,7 @@ def seed_resource_assessments(db):
         effective = date.fromisoformat(current["proposed_effective_date"]) if current else start + timedelta(days=28)
         reference = effective - timedelta(days=28)
         _csv(db, "bom", [(assembly, old, 1)])
+        _csv(db, "planned-builds", [(assembly, effective, demand)])
         _csv(db, "inventory", [(old, "DEMO-COMP", old_qty, 2, 8), (new, "DEMO-COMP", new_qty, 0, 6)])
         _csv(db, "demand", [(old, reference + timedelta(days=7), 12), (new, effective, demand)])
         _csv(db, "supplier", [(supplier, f"Demo manufacturing supplier {index}", lead, 0.76 if index == 3 else 0.96)])

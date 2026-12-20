@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { RoleHandoff } from './resource/RoleHandoff'
 import { api } from '../api/client'
 import type { WorkspaceRole } from '../api/client'
 
@@ -18,11 +19,12 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
       { to: '/decisions', label: 'Decision Log' },
     ],
     async load(signal) {
-      const ecrs = await api.get<{ status: string }[]>('/change-control/ecrs', signal)
+      const ecrs = await api.get<{ status: string }[]>('/ecrs', signal)
+      const norm = (s: string) => (s || '').toLowerCase()
       return [
-        { label: 'Draft requests', value: ecrs.filter(ecr => ecr.status === 'draft').length },
-        { label: 'Submitted or in review', value: ecrs.filter(ecr => ['submitted', 'under_review'].includes(ecr.status)).length },
-        { label: 'Returned requests', value: ecrs.filter(ecr => ecr.status === 'returned').length },
+        { label: 'Draft requests', value: ecrs.filter(ecr => norm(ecr.status) === 'draft').length },
+        { label: 'Submitted or in review', value: ecrs.filter(ecr => ['submitted', 'under_review', 'held', 'analyzing', 'analysing'].includes(norm(ecr.status))).length },
+        { label: 'Returned requests', value: ecrs.filter(ecr => ['returned', 'approved', 'approved_with_conditions', 'rejected'].includes(norm(ecr.status))).length },
       ]
     },
   },
@@ -80,6 +82,7 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
   return (
     <section className="space-y-5" aria-labelledby="workspace-title">
       <h2 id="workspace-title" className="text-xl font-semibold">{workspace.title}</h2>
+      {role !== 'resource_manager' && <RoleHandoff engineering={role === 'change_manager'} />}
       {unavailable && <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>}
       {metrics === null && !unavailable && <p role="status" className="text-sm text-slate-600">Loading workspace figures…</p>}
       {metrics && (

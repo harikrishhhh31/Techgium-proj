@@ -13,6 +13,38 @@ from .models import ECR, ECRFeedback, ECRRevision, utc_now
 from .schemas import Status
 from .validation import parse_fields, validate_fields
 
+RESOURCE_REPORT_STATUSES = {"draft", "submitted"}
+
+
+def owner_for(status: str, report_status: str | None = None) -> str:
+    """Single source of truth for who currently owns the ECR/report."""
+    if status in {Status.DRAFT, Status.RETURNED}:
+        return "ecm"
+    if status in {Status.APPROVED, Status.APPROVED_WITH_CONDITIONS, Status.REJECTED}:
+        return "done"
+    if status == Status.SUBMITTED:
+        return "planner" if report_status == "submitted" else "resource"
+    # under_review / held
+    return "planner"
+
+
+def _report_status_for(ecr_id: int, revision: int, db: Session) -> str | None:
+    if not revision:
+        return None
+    try:
+        from app.modules.resource.models import ResourceReport
+    except Exception:
+        return None
+    report = db.get(ResourceReport, (ecr_id, revision))
+    if report is None or report.status not in RESOURCE_REPORT_STATUSES:
+        return None
+    return report.status
+
+
+def sync_current_owner(ecr: ECR, db: Session, *, report_status: str | None = None) -> str:
+    ecr.current_owner = owner_for(ecr.status, report_status if report_status is not None else _report_status_for(ecr.id, ecr.revision, db))
+    return ecr.current_owner
+
 TRANSITIONS = {
     Status.DRAFT: frozenset({Status.SUBMITTED}),
     Status.SUBMITTED: frozenset({Status.UNDER_REVIEW}),
@@ -52,6 +84,7 @@ def _ecr_data(ecr: ECR) -> dict:
         "id": ecr.id,
         **ecr.fields,
         "status": ecr.status,
+        "current_owner": getattr(ecr, "current_owner", None) or owner_for(ecr.status),
         "revision": ecr.revision,
         "created_at": ecr.created_at,
         "updated_at": ecr.updated_at,
@@ -122,7 +155,7 @@ def create_ecr(payload: dict, *, db: Session, actor: Actor) -> dict:
     _require_role(actor, "change_manager")
     fields = parse_fields(payload)
     warnings = validate_fields(fields, db=db)
-    ecr = ECR(requester_subject=actor["sub"], status=Status.DRAFT, fields=fields.model_dump(mode="json"))
+    ecr = ECR(requester_subject=actor["sub"], status=Status.DRAFT, current_owner="ecm", fields=fields.model_dump(mode="json"))
     db.add(ecr)
     return _finish(db, ecr, actor, "ecr.created", warnings)
 
@@ -136,6 +169,7 @@ def edit_ecr(ecr_id: int, payload: dict, *, db: Session, actor: Actor) -> dict:
     warnings = validate_fields(fields, db=db)
     ecr.fields = fields.model_dump(mode="json")
     ecr.updated_at = utc_now()
+    sync_current_owner(ecr, db)
     return _finish(db, ecr, actor, "ecr.edited", warnings)
 
 
@@ -144,7 +178,12 @@ def update_ecr_status(
     commit: bool = True, expected_revision: int | None = None,
 ) -> dict:
     ecr = _find_ecr(db, ecr_id)
-    if status == Status.SUBMITTED:
+    resource_query = status == Status.RETURNED and "resource_manager" in actor.get("roles", ()) and "planner" not in actor.get("roles", ())
+    if resource_query:
+        _require_role(actor, "resource_manager")
+        if not comment or not comment.strip() or expected_revision is None:
+            raise HTTPException(422, "A revision and a question for Engineering are required")
+    elif status == Status.SUBMITTED:
         _require_requester(ecr, actor)
     else:
         _require_role(actor, "planner")
@@ -154,7 +193,7 @@ def update_ecr_status(
         raise HTTPException(409, "A newer ECR revision is available")
 
     previous = ecr.status
-    if status not in TRANSITIONS[Status(previous)]:
+    if status not in TRANSITIONS[Status(previous)] and not (resource_query and previous == Status.SUBMITTED):
         raise HTTPException(409, f"Cannot change ECR status from {previous} to {status}")
 
     warnings = []
@@ -170,6 +209,10 @@ def update_ecr_status(
         db.add(ECRRevision(
             ecr_id=ecr.id, number=ecr.revision, fields=fields.model_dump(mode="json"), submitted_by=actor["sub"],
         ))
+        # New submission means Resource has not submitted a report for this revision yet.
+        sync_current_owner(ecr, db, report_status=None)
+    else:
+        sync_current_owner(ecr, db)
     db.add(ECRFeedback(
         ecr_id=ecr.id, revision=ecr.revision, actor=actor["sub"],
         previous_status=previous, status=status, comment=comment,
@@ -198,6 +241,10 @@ def list_revisions(ecr_id: int, *, db: Session, actor: Actor) -> list[dict]:
 
 def list_feedback(ecr_id: int, *, db: Session, actor: Actor) -> list[dict]:
     _readable_ecr(db, ecr_id, actor)
+    return feedback_history(ecr_id, db)
+
+
+def feedback_history(ecr_id: int, db: Session) -> list[dict]:
     rows = db.scalars(select(ECRFeedback).where(ECRFeedback.ecr_id == ecr_id).order_by(ECRFeedback.id))
     return [
         {

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -51,7 +51,9 @@ def list_requests(db: Db, actor: Actor):
 def resource_queue(db: Db):
     return [
         {**get_revision(ecr["id"], ecr["revision"], db=db)["fields"],
-         **{key: ecr[key] for key in ("id", "status", "revision", "updated_at")}}
+         "engineering_reply": next((entry["comment"] for entry in reversed(workflow.feedback_history(ecr["id"], db))
+                                    if entry["revision"] == ecr["revision"] and entry["status"] == Status.SUBMITTED), None),
+         **{key: ecr[key] for key in ("id", "status", "current_owner", "revision", "updated_at")}}
         for ecr in list_ecrs(db=db) if ecr["revision"]
     ]
 
@@ -68,6 +70,17 @@ def resource_revision(ecr_id: int, revision: int, db: Db):
 @router.get("/{ecr_id}", summary="Read your engineering change request", dependencies=[requester_role])
 def read(ecr_id: int, db: Db, actor: Actor):
     return workflow.requester_ecr(ecr_id, db=db, actor=actor)
+
+
+@router.post("/{ecr_id}/revisions/{revision}/reply", summary="Resubmit a returned ECR with Engineering clarification",
+             dependencies=[requester_role])
+def reply(ecr_id: int, revision: int, db: Db, actor: Actor,
+          answer: str = Body(embed=True, min_length=1, max_length=10000)):
+    current = workflow.requester_ecr(ecr_id, db=db, actor=actor)
+    if current["status"] != Status.RETURNED or not answer.strip():
+        raise HTTPException(409, "A returned revision and a clarification are required")
+    return update_ecr_status(ecr_id, Status.SUBMITTED, db=db, actor=actor,
+                             expected_revision=revision, comment=answer.strip())
 
 
 @router.put("/{ecr_id}", summary="Edit a draft or returned ECR", dependencies=[requester_role])

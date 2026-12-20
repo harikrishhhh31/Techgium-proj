@@ -2,6 +2,7 @@
   ecr_id: number
   revision: number
   status: string
+  current_owner: string
   owner: string
   title: string
   effective_date: string

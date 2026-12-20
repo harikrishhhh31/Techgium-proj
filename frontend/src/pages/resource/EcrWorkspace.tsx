@@ -134,6 +134,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [query, setQuery] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'ready' | 'analysis' | null>(null)
 
   const oldId = item?.old_part_id
@@ -227,7 +228,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
           <h2 className="mt-2 text-lg font-semibold">{item.title}</h2>
           <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-slate-600"><span>{item.oldPart} → {item.newPart}</span>
             <span>Effective {date(item.proposed_effective_date)}</span><span>Requester: {item.requester}</span></p>
-        </div>{action}
+        </div>{tab !== 'overview' && action}
       </div>
       <nav aria-label="ECR workspace" className="flex overflow-x-auto border-t border-slate-200 px-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         {Object.entries(tabs).filter(([key]) => key !== 'decision' || showDecisionTab).map(([key, label]) => <NavLink key={key} to={ecrHref(item.id, key)}
@@ -238,18 +239,32 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     {error && <ErrorBox text={error} />}
     {dataError && <ErrorBox text={dataError} retry={() => setReload(value => value + 1)} />}
     {tab === 'overview' && <>
-      <Panel title="Original change request"><DetailGrid pairs={[
+      <Panel title="Received from Engineering"><DetailGrid pairs={[
         ['Reason for change', item.reason], ['Change type', item.change_type], ['Affected products', item.affected_products?.join(', ')],
         ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
         ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
         ['Expected benefit', item.expected_benefit], ['Customer or market basis', item.customer_or_market_basis],
         ['Preferred option', item.preferred_option], ['Risk notes', item.risk_notes], ['Attachments', item.attachments?.join('\n') || 'None listed'],
       ]} /></Panel>
-      <Panel title="Resource assessment progress"><div className="flex flex-wrap gap-3 text-sm">
-        <Link className={linkStyle} to={ecrHref(item.id, 'readiness')}><Badge value={item.report?.ready_for_analysis ? 'Data ready' : 'Data pending'} /></Link>
-        <Link className={linkStyle} to={ecrHref(item.id, 'impact')}><Badge value={status} /></Link>
-        <Link className={linkStyle} to={ecrHref(item.id, 'report')}><Badge value={item.report?.status ?? 'Report not started'} /></Link>
-      </div></Panel>
+      <Panel title="Next step">
+        {item.engineering_reply && <p className="mb-3">Engineering reply: {item.engineering_reply}</p>}
+        {item.status === 'returned' ? <p>Awaiting clarification from Engineering.</p> : item.report?.status === 'submitted' || analysis
+          ? <Link className={primary} to={ecrHref(item.id, 'report')}>{item.report?.status === 'submitted' ? 'View submitted report' : 'Review assessment'}</Link>
+          : item.report?.ready_for_analysis
+            ? <Link className={primary} to={ecrHref(item.id, 'impact')}>Review impact analysis</Link>
+            : <Link className={primary} to={ecrHref(item.id, 'readiness')}>Check planning data</Link>}
+      </Panel>
+      {!overview.demo && ['submitted', 'under_review'].includes(item.status) && item.report?.status !== 'submitted' &&
+        <button className={button} onClick={() => setQuery('')}>Ask Engineering a question</button>}
+      {query !== null && <Dialog title="Return revision to Engineering" close={() => setQuery(null)}>
+        <label>Question for ECM<textarea className="block w-full rounded border p-2" value={query} maxLength={10000} onChange={event => setQuery(event.target.value)} /></label>
+        <button className={primary} disabled={busy || !query.trim()} onClick={async () => {
+          setBusy(true)
+          try { await resource.returnQuery(item, query); setQuery(null); refresh() }
+          catch (failure) { setError(errorMessage(failure)) }
+          finally { setBusy(false) }
+        }}>Send question</button>
+      </Dialog>}
     </>}
     {tab === 'readiness' && <Panel title="Dataset checklist">
       {!readiness && !overview.demo && !dataError && <Loading label="Checking both affected parts" />}
@@ -264,7 +279,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
           return <tr key={kind}><td className="p-2 font-medium">{label}</td><td className="p-2"><Badge value={missing.length ? 'Missing data' : confirmed ? 'Ready' : overview.counts[kind] ? 'Loaded' : 'Optional'} />
             {missing.length > 0 && <span className="ml-2 text-xs text-red-800">{missing.map(issue => issue.part_number).join(', ')}</span>}</td>
             <td className="p-2">{date(update?.created_at, true)}{update ? ` · ${update.actor}` : ''}</td>
-            <td className="p-2"><Link className={linkStyle} to={`${resourcePath}/data/${kind}`}>Open dataset</Link></td></tr>
+            <td className="p-2"><Link className={linkStyle} to={`${resourcePath}/data/${kind}?ecr=${item.id}&q=${encodeURIComponent(missing[0]?.part_number ?? '')}`}>Open dataset</Link></td></tr>
         })}</tbody>
       </table></div>
     </Panel>}

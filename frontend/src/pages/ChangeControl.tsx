@@ -3,6 +3,28 @@ import { api } from '../api/client'
 import { Link } from 'react-router-dom'
 import { StatusBadge } from './Dashboard'
 
+function ECRTracker({ status }: { status: string }) {
+  const s = (status || '').toLowerCase()
+  const isResult = ['approved', 'approved_with_conditions', 'returned', 'rejected'].includes(s)
+  const isAnalysing = isResult || ['under_review', 'held', 'analyzing', 'analysing'].includes(s)
+  const isSent = isAnalysing || ['draft', 'submitted', 'sent'].includes(s) || true
+
+  const stepClass = (active: boolean) =>
+    active ? 'bg-brand-600 text-white' : 'bg-slate-200 text-slate-500'
+  const lineClass = (active: boolean) =>
+    active ? 'bg-brand-600' : 'bg-slate-200'
+
+  return (
+    <div className="flex items-center gap-1 text-[11px] font-medium">
+      <span className={`px-2 py-0.5 rounded-full ${stepClass(isSent)}`}>SENT</span>
+      <span className={`h-0.5 w-4 ${lineClass(isAnalysing)}`} />
+      <span className={`px-2 py-0.5 rounded-full ${stepClass(isAnalysing)}`}>ANALYSING</span>
+      <span className={`h-0.5 w-4 ${lineClass(isResult)}`} />
+      <span className={`px-2 py-0.5 rounded-full ${stepClass(isResult)}`}>RESULT</span>
+    </div>
+  )
+}
+
 export default function ChangeControl() {
   const [ecrs, setEcrs] = useState<any[]>([])
   const [parts, setParts] = useState<any[]>([])
@@ -10,7 +32,7 @@ export default function ChangeControl() {
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [form, setForm] = useState({ title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', requested_by: 'Change Control' })
-  const [extractText, setExtractText] = useState('Replace CMP-2001 Motor Housing V1 with CMP-2001B Motor Housing V2 on 2026-12-30 because of quality issues and thermal performance improvement.')
+  const [extractText, setExtractText] = useState('Replace ECM-DEMO-03-OLD Motor Housing V1 with ECM-DEMO-03-NEW Motor Housing V2 on 2026-12-30 because of quality issues and thermal performance improvement.')
   const [extracting, setExtracting] = useState(false)
   const [extracted, setExtracted] = useState<any>(null)
 
@@ -39,18 +61,35 @@ export default function ChangeControl() {
     try {
       const res = await api.post<any>('/ecrs/extract', { text: extractText })
       setExtracted(res)
+      const matchedOldPart = parts.find(
+        p => p.part_number.toLowerCase() === (res.old_part_number || '').toLowerCase()
+      )?.part_number
+      const matchedNewPart = parts.find(
+        p => p.part_number.toLowerCase() === (res.new_part_number || '').toLowerCase()
+      )?.part_number
       // prefill form
       setForm(f => ({
         ...f,
         title: res.title || f.title,
         description: extractText,
-        old_part_number: res.old_part_number || '',
-        new_part_number: res.new_part_number || '',
+        old_part_number: matchedOldPart || res.old_part_number || '',
+        new_part_number: matchedNewPart || res.new_part_number || '',
         effective_date: res.effective_date || '',
         reason: res.reason || ''
       }))
       setMsg(res.validation?.valid ? 'Extraction succeeded. Review and create ECR.' : 'Extraction completed with validation issues. Review before creating.')
     } catch (err: any) { setError(err.message) } finally { setExtracting(false) }
+  }
+
+  const deleteEcr = async (id: number) => {
+    setError('')
+    try {
+      await api.delete(`/ecrs/${id}`)
+      setEcrs(prev => prev.filter(item => item.id !== id))
+      setMsg('ECR deleted.')
+    } catch (err: any) {
+      setError(err.message)
+    }
   }
 
   return (
@@ -70,10 +109,28 @@ export default function ChangeControl() {
           <button onClick={doExtract} disabled={extracting} className="px-4 py-2 bg-brand-600 text-white rounded hover:bg-brand-700 disabled:opacity-50">
             {extracting ? 'Extracting...' : 'Extract structured fields'}
           </button>
-          {extracted && (
-            <div className="text-sm bg-slate-50 border rounded p-3">
-              <div className="font-medium mb-1">Extraction result</div>
-              <pre className="whitespace-pre-wrap text-xs overflow-auto">{JSON.stringify(extracted, null, 2)}</pre>
+          {extracted && (extracted.validation?.errors?.length > 0 || extracted.validation?.warnings?.length > 0) && (
+            <div className="text-sm bg-slate-50 border rounded p-3 space-y-2">
+              {extracted.validation?.errors?.length > 0 && (
+                <div className="text-red-700">
+                  <div className="font-medium mb-1">Validation issues</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-xs">
+                    {extracted.validation.errors.map((err: string, idx: number) => (
+                      <li key={idx}>{err}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {extracted.validation?.warnings?.length > 0 && (
+                <div className="text-amber-700">
+                  <div className="font-medium mb-1">Warnings</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-xs">
+                    {extracted.validation.warnings.map((w: string, idx: number) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -88,18 +145,27 @@ export default function ChangeControl() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-600 mb-1">Old part number</label>
-                <select className="w-full border rounded p-2" value={form.old_part_number} onChange={e=>setForm({...form,old_part_number:e.target.value})}>
-                  <option value="">Select...</option>
-                  {parts.map(p => <option key={p.id} value={p.part_number}>{p.part_number} - {p.name}</option>)}
-                </select>
+                <input
+                  list="parts-list"
+                  className="w-full border rounded p-2"
+                  placeholder="Enter or select part number..."
+                  value={form.old_part_number}
+                  onChange={e=>setForm({...form,old_part_number:e.target.value})}
+                />
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">New part number</label>
-                <select className="w-full border rounded p-2" value={form.new_part_number} onChange={e=>setForm({...form,new_part_number:e.target.value})}>
-                  <option value="">Select...</option>
-                  {parts.map(p => <option key={p.id} value={p.part_number}>{p.part_number} - {p.name}</option>)}
-                </select>
+                <input
+                  list="parts-list"
+                  className="w-full border rounded p-2"
+                  placeholder="Enter or select part number..."
+                  value={form.new_part_number}
+                  onChange={e=>setForm({...form,new_part_number:e.target.value})}
+                />
               </div>
+              <datalist id="parts-list">
+                {parts.map(p => <option key={p.id} value={p.part_number}>{p.part_number} - {p.name}</option>)}
+              </datalist>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -130,7 +196,7 @@ export default function ChangeControl() {
           <div className="overflow-auto">
             <table className="min-w-full text-sm">
               <thead><tr className="text-left text-slate-500 border-b">
-                <th className="py-2 pr-3">ECR</th><th className="py-2 pr-3">Title</th><th className="py-2 pr-3">Old</th><th className="py-2 pr-3">New</th><th className="py-2 pr-3">Effective</th><th className="py-2 pr-3">Status</th><th className="py-2">Action</th>
+                <th className="py-2 pr-3">ECR</th><th className="py-2 pr-3">Title</th><th className="py-2 pr-3">Old</th><th className="py-2 pr-3">New</th><th className="py-2 pr-3">Effective</th><th className="py-2 pr-3">Tracker</th><th className="py-2">Action</th>
               </tr></thead>
               <tbody>
                 {ecrs.map(e => (
@@ -140,8 +206,8 @@ export default function ChangeControl() {
                     <td className="py-2 pr-3">{e.old_part_number || '-'}</td>
                     <td className="py-2 pr-3">{e.new_part_number || '-'}</td>
                     <td className="py-2 pr-3">{e.effective_date || '-'}</td>
-                    <td className="py-2 pr-3"><StatusBadge status={e.status} /></td>
-                    <td className="py-2"><Link className="text-brand-600 hover:underline" to={`/ecr/${e.id}`}>Analyze / Review</Link></td>
+                    <td className="py-2 pr-3"><ECRTracker status={e.status} /></td>
+                    <td className="py-2"><button type="button" onClick={() => deleteEcr(e.id)} className="text-red-600 hover:underline">Delete</button></td>
                   </tr>
                 ))}
                 {ecrs.length === 0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No ECRs yet.</td></tr>}
