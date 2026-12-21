@@ -25,6 +25,56 @@ export type PlannerDecision = {
   created_at: string
 }
 
+export type Precedent = {
+  ecr_id: number
+  revision: number
+  title: string | null
+  status: string | null
+  change_type: string | null
+  requester: string | null
+  old_part_id: number | null
+  new_part_id: number | null
+  proposed_effective_date: string | null
+  decision: PlannerDecision
+  outcome: string
+  resource_risk_level: string | null
+  conflict_count: number
+  match_score: number
+  match_reasons: string[]
+}
+
+export type AssistantAnswer = {
+  question: string
+  answer: string
+  citations: string[]
+  grounded: boolean
+}
+
+export type EcrExtractResult = {
+  extracted: {
+    title: string
+    reason: string
+    change_type: string
+    old_part_id: number | null
+    new_part_id: number | null
+    proposed_effective_date: string | null
+    requester: string
+    priority: string
+    customer_or_market_basis: string | null
+    expected_benefit: string | null
+    affected_products: string[]
+    preferred_option: string | null
+    risk_notes: string | null
+    attachments: string[]
+    old_part_number: string | null
+    new_part_number: string | null
+  }
+  warnings: string[]
+  errors: string[]
+  confidence: string
+  source_type: string
+}
+
 export type ReviewPayload = {
   ecr: {
     id: number
@@ -54,6 +104,7 @@ export type ReviewPayload = {
   analysis: any
   decisions: PlannerDecision[]
   comments: { id: number; ecr_id: number; revision: number; planner: string; comment: string; created_at: string }[]
+  precedents: Precedent[]
 }
 
 export const severityRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 }

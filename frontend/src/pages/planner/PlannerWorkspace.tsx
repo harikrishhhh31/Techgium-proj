@@ -2,8 +2,9 @@
 import Inbox from "./Inbox"
 import ChangeReview from "./ChangeReview"
 import MaterialPlanningView from "./MaterialPlanningView"
+import DocumentExtract from "./DocumentExtract"
 
-type Screen = "inbox" | "review" | "materials"
+type Screen = "inbox" | "review" | "materials" | "extract"
 
 export default function PlannerWorkspace({ subject }: { subject?: string }) {
   const [screen, setScreen] = useState<Screen>("inbox")
@@ -13,6 +14,7 @@ export default function PlannerWorkspace({ subject }: { subject?: string }) {
   const nav = [
     { id: "inbox" as const, label: "Planner Inbox" },
     { id: "review" as const, label: "Change Review" },
+    { id: "extract" as const, label: "Document Extract" },
     { id: "materials" as const, label: "Material Planning" },
   ]
 
@@ -36,6 +38,7 @@ export default function PlannerWorkspace({ subject }: { subject?: string }) {
     {screen === "review" && (selectedEcr
       ? <ChangeReview ecrId={selectedEcr} onBack={() => setScreen("inbox")} />
       : <div className="rounded-lg border bg-white p-6 text-sm text-slate-600">Select an ECR from the inbox to review. <button className="text-brand-700 underline" onClick={() => setScreen("inbox")}>Go to inbox</button></div>)}
+    {screen === "extract" && <DocumentExtract />}
     {screen === "materials" && <MaterialPlanningView />}
   </div>
 }
