@@ -4,7 +4,7 @@ import { api, API_BASE } from '../api/client'
 import { StatusBadge } from './Dashboard'
 import { ExtractionPanel, mergeExtractedFields } from './ecrExtraction'
 import { Notice } from './Notice'
-import { Icon, Panel, button, input, primary } from './resource/ui'
+import { Badge, Icon, Panel, button, date, input, primary } from './resource/ui'
 
 const REQUIRED: [string, string][] = [
   ['title', 'Title'], ['old_part_number', 'Old part number'], ['new_part_number', 'New part number'],
@@ -135,97 +135,155 @@ export default function ECRDetail({ backTo = '/my-ecrs' }: { backTo?: string }) 
   const isDraft = (ecr?.status || '').toLowerCase() === 'draft'
 
   return (
-    <div className="space-y-4">
-      <div>{back}</div>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <strong className="text-xs text-brand-700">{ecr?.ecr_number}</strong>
-          <h2 className="mt-1 break-words text-base font-semibold">{ecr?.title || 'ECR Details'}</h2>
-          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-600">
-            <span>Status:</span> <StatusBadge status={ecr?.status || 'draft'} />
-            {isDraft && <span>Draft — you can edit and save before submitting.</span>}
-          </p>
+    <div className="mx-auto max-w-5xl">
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="flex min-w-0 items-center gap-3">
+            {back}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-xs font-semibold text-brand-700">{ecr?.ecr_number}</strong>
+                <StatusBadge status={ecr?.status || 'draft'} />
+                {form.priority && <Badge value={form.priority} />}
+              </div>
+              <h2 className="truncate text-base font-semibold text-slate-900">{ecr?.title || 'ECR Details'}</h2>
+            </div>
+          </div>
+          {isDraft && (
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={save} disabled={saving} className={button}>Save</button>
+              <button type="button" onClick={submitDraft} disabled={saving} className={primary}>Submit</button>
+              <button type="button" onClick={deleteDraft} disabled={saving} className={`${button} border-red-200 text-red-600 hover:bg-red-50`}>Delete</button>
+            </div>
+          )}
         </div>
-        {isDraft && (
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={save} disabled={saving} className={button}>Save</button>
-            <button type="button" onClick={submitDraft} disabled={saving} className={primary}>Submit</button>
-            <button type="button" onClick={deleteDraft} disabled={saving} className={`${button} border-red-200 text-red-600 hover:bg-red-50`}>Delete</button>
+
+        {(error || msg) && (
+          <div className="mt-3 space-y-2">
+            <Notice error={error} onClose={() => setError(null)} />
+            {msg && <div className="rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">{msg}</div>}
           </div>
         )}
-      </div>
 
-      <Notice error={error} onClose={() => setError(null)} />
-      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border text-sm">{msg}</div>}
-
-      <div className={`grid grid-cols-1 gap-6 ${isDraft ? 'xl:grid-cols-2' : ''}`}>
-        {isDraft && <ExtractionPanel text={extractText} onTextChange={setExtractText} onExtract={doExtract} extracting={extracting} extracted={extracted} />}
-
-        <Panel title="ECR Details">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-          <label className="block md:col-span-2">
-            <span className="block text-slate-600 mb-1">Title</span>
-            <input className={input} value={form.title} disabled={!isDraft} onChange={e => setForm({ ...form, title: e.target.value })} />
-          </label>
-          <label className="block">
-            <span className="block text-slate-600 mb-1">Old part number</span>
-            <input list="parts-list" className={input} value={form.old_part_number} disabled={!isDraft} onChange={e => setForm({ ...form, old_part_number: e.target.value })} />
-          </label>
-          <label className="block">
-            <span className="block text-slate-600 mb-1">New part number</span>
-            <input list="parts-list" className={input} value={form.new_part_number} disabled={!isDraft} onChange={e => setForm({ ...form, new_part_number: e.target.value })} />
-          </label>
-          <datalist id="parts-list">
-            {parts.map(p => <option key={p.id} value={p.part_number}>{p.part_number} - {p.name}</option>)}
-          </datalist>
-          <label className="block">
-            <span className="block text-slate-600 mb-1">Effective date</span>
-            <input type="date" className={input} value={form.effective_date} disabled={!isDraft} onChange={e => setForm({ ...form, effective_date: e.target.value })} />
-          </label>
-          <label className="block">
-            <span className="block text-slate-600 mb-1">Priority</span>
-            <select className={input} value={form.priority} disabled={!isDraft} onChange={e => setForm({ ...form, priority: e.target.value })}>
-              <option value="">Select priority</option>
-              {['Low', 'Medium', 'High', 'Critical'].map(p => <option key={p} value={p}>{p}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className="block text-slate-600 mb-1">Requested by</span>
-            <input className={input} value={form.requested_by} disabled={!isDraft} onChange={e => setForm({ ...form, requested_by: e.target.value })} />
-          </label>
-          <label className="block md:col-span-2">
-            <span className="block text-slate-600 mb-1">Reason</span>
-            <input className={input} value={form.reason} disabled={!isDraft} onChange={e => setForm({ ...form, reason: e.target.value })} />
-          </label>
-          <label className="block md:col-span-2">
-            <span className="block text-slate-600 mb-1">Description</span>
-            <textarea className={`${input} min-h-[100px]`} value={form.description} disabled={!isDraft} onChange={e => setForm({ ...form, description: e.target.value })} />
-          </label>
-          <label className="block md:col-span-2">
-            <span className="block text-slate-600 mb-1">Risk notes</span>
-            <textarea className={`${input} min-h-[80px]`} value={form.risk_notes} disabled={!isDraft} onChange={e => setForm({ ...form, risk_notes: e.target.value })} />
-          </label>
-          <div className="block md:col-span-2 space-y-2">
-            <span className="block text-slate-600">Attachment</span>
-            {ecr?.justification_path ? (
-              <a href={`${API_BASE}/ecrs/${ecrId}/justification`} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline">
-                View {ecr.justification_name || 'attachment'} (PDF)
-              </a>
-            ) : <span className="text-slate-500">No attachment uploaded.</span>}
-            {isDraft && (
-              <div className="flex flex-wrap items-center gap-3">
-                <input ref={justificationInput} type="file" accept="application/pdf,.pdf" className="text-sm"
-                  onChange={e => setJustification(e.target.files?.[0] ?? null)} />
-                <button type="button" onClick={uploadJustification} disabled={!justification || saving} className={button}>
-                  Attach PDF
-                </button>
+        {!isDraft ? (
+          <div className="mt-4">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-b border-slate-100 pb-4 text-sm sm:grid-cols-4">
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Part change</dt>
+                <dd className="mt-0.5 font-medium text-slate-900">
+                  {form.old_part_number || '—'} <span className="text-slate-400">→</span> {form.new_part_number || '—'}
+                </dd>
               </div>
-            )}
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Effective date</dt>
+                <dd className="mt-0.5 font-medium text-slate-900">{form.effective_date ? date(form.effective_date) : '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Requested by</dt>
+                <dd className="mt-0.5 font-medium text-slate-900">{form.requested_by || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Attachment</dt>
+                <dd className="mt-0.5">
+                  {ecr?.justification_path ? (
+                    <a href={`${API_BASE}/ecrs/${ecrId}/justification`} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
+                      {ecr.justification_name || 'View PDF'}
+                    </a>
+                  ) : <span className="text-slate-400">None</span>}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 text-sm md:grid-cols-2">
+              <div>
+                <h3 className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Reason</h3>
+                <p className="mt-1 whitespace-pre-wrap text-slate-800">{form.reason || '—'}</p>
+              </div>
+              <div>
+                <h3 className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Risk notes</h3>
+                <p className="mt-1 whitespace-pre-wrap text-slate-800">{form.risk_notes || '—'}</p>
+              </div>
+              <div className="md:col-span-2">
+                <h3 className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Description</h3>
+                <p className="mt-1 whitespace-pre-wrap rounded-md border border-slate-100 bg-slate-50 px-3 py-2 text-slate-800">
+                  {form.description || '—'}
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+              Submitted ECR — read-only view.
+            </p>
           </div>
-        </div>
-        {!isDraft && <p className="mt-4 text-sm text-slate-500">This ECR has been submitted and can no longer be edited here.</p>}
-        </Panel>
-      </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <ExtractionPanel text={extractText} onTextChange={setExtractText} onExtract={doExtract} extracting={extracting} extracted={extracted} />
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4">
+              <h3 className="mb-3 text-sm font-semibold text-slate-900">ECR Details</h3>
+              <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Title</span>
+                  <input className={input} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Old part number</span>
+                  <input list="parts-list" className={input} value={form.old_part_number} onChange={e => setForm({ ...form, old_part_number: e.target.value })} />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">New part number</span>
+                  <input list="parts-list" className={input} value={form.new_part_number} onChange={e => setForm({ ...form, new_part_number: e.target.value })} />
+                </label>
+                <datalist id="parts-list">
+                  {parts.map(p => <option key={p.id} value={p.part_number}>{p.part_number} - {p.name}</option>)}
+                </datalist>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Effective date</span>
+                  <input type="date" className={input} value={form.effective_date} onChange={e => setForm({ ...form, effective_date: e.target.value })} />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Priority</span>
+                  <select className={input} value={form.priority} onChange={e => setForm({ ...form, priority: e.target.value })}>
+                    <option value="">Select priority</option>
+                    {['Low', 'Medium', 'High', 'Critical'].map(p => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Requested by</span>
+                  <input className={input} value={form.requested_by} onChange={e => setForm({ ...form, requested_by: e.target.value })} />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Reason</span>
+                  <input className={input} value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Description</span>
+                  <textarea className={`${input} min-h-[76px]`} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Risk notes</span>
+                  <textarea className={`${input} min-h-[60px]`} value={form.risk_notes} onChange={e => setForm({ ...form, risk_notes: e.target.value })} />
+                </label>
+                <div className="block space-y-2 md:col-span-2">
+                  <span className="block text-xs font-medium text-slate-600">Attachment</span>
+                  {ecr?.justification_path ? (
+                    <a href={`${API_BASE}/ecrs/${ecrId}/justification`} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline">
+                      View {ecr.justification_name || 'attachment'} (PDF)
+                    </a>
+                  ) : <span className="text-xs text-slate-500">No attachment uploaded.</span>}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input ref={justificationInput} type="file" accept="application/pdf,.pdf" className="text-xs"
+                      onChange={e => setJustification(e.target.files?.[0] ?? null)} />
+                    <button type="button" onClick={uploadJustification} disabled={!justification || saving} className={button}>
+                      Attach PDF
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </Panel>
     </div>
   )
 }
