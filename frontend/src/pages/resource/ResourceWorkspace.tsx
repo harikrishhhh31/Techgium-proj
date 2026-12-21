@@ -11,7 +11,7 @@ import { ActivityHistory, PlannerDecisions } from './History'
 import { Dashboard, Queue, queueFilters } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { ReportList } from './Reports'
-import { Empty, ErrorBox, Icon, Loading, button, ecrHref, input, resourcePath } from './ui'
+import { Empty, ErrorBox, Icon, Loading, button, ecrHref, input, resourcePath, workspaceTypography } from './ui'
 
 const showDashboard = false
 const workspaceHome = showDashboard ? resourcePath : resourcePath + '/queue/all'
@@ -164,7 +164,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
     setSigningOut(true)
     try { await api.logout() } catch (error) { setFailure(errorMessage(error)); setSigningOut(false) }
   }
-  return <div className="flex h-screen min-h-0 bg-slate-100 text-sm text-slate-900">
+  return <div className={`flex h-screen min-h-0 bg-slate-100 text-slate-900 ${workspaceTypography.body}`}>
     <aside aria-label="Resource Planning sidebar" className={`flex shrink-0 flex-col bg-brand-900 text-white ${collapsed ? 'w-14' : 'w-52 xl:w-64'}`}>
       <div className={`flex items-center border-b border-white/10 ${collapsed ? 'justify-center p-3' : 'justify-between gap-3 px-4 py-4'}`}>
         <div className="flex items-center gap-3">
@@ -208,11 +208,11 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">
-            <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
+            <nav aria-label="Breadcrumb" className={`flex flex-wrap items-center gap-1 text-slate-500 ${workspaceTypography.breadcrumb}`}>
               <Link to={workspaceHome} className="hover:text-brand-700">Resource Planning</Link>
               {header.group && <><Icon name="chevron" className="h-3 w-3" /><Link to={resourcePath + header.trail} className="hover:text-brand-700">{header.group}</Link></>}
             </nav>
-            <h1 className="truncate text-xl font-semibold">{header.title}</h1>
+            <h1 className={`truncate ${workspaceTypography.title}`}>{header.title}</h1>
           </div>
         </div>
         <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-2 sm:w-96 lg:w-[30rem]">

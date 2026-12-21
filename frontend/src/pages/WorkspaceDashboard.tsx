@@ -108,7 +108,7 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
 
   return (
     <section className="space-y-4" aria-labelledby="workspace-title">
-      <h2 id="workspace-title" className="text-xl font-semibold">{workspace.title}</h2>
+      <h2 id="workspace-title" className="text-lg font-semibold">{workspace.title}</h2>
       {role === 'change_manager' && links}
       {role === 'planner' && <RoleHandoff engineering={false} />}
       {unavailable && <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>}

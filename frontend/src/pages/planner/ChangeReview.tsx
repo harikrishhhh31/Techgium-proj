@@ -6,7 +6,7 @@ import { fmtDate, fmtDateTime, label } from "./types"
 import { SeverityBadge, StatusBadge } from "./Inbox"
 import { API_BASE } from "../../api/client"
 import { ImpactAnalysis } from "../resource/ImpactAnalysis"
-import { Badge, DetailGrid, EcrHeader, Empty, ErrorBox, Loading, Panel, button, ecrStageStyle, input, linkStyle, primary } from "../resource/ui"
+import { Badge, DetailGrid, EcrHeader, Empty, ErrorBox, Icon, Loading, Panel, button, ecrStageStyle, input, primary } from "../resource/ui"
 
 const stages = ["Overview", "Resource Report", "Constraints", "Scenario Comparison", "Planner Decision"] as const
 type Stage = typeof stages[number]
@@ -60,7 +60,10 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   }
 
   if (loading) return <Loading label="Loading review" />
-  if (error && !data) return <div className="space-y-3"><ErrorBox text={error} retry={load} /><button type="button" className={linkStyle} onClick={onBack}>Back to inbox</button></div>
+  const backButton = <button type="button" className={button} onClick={onBack}>
+    <Icon name="chevron" className="h-4 w-4 rotate-180" /> Back to Inbox
+  </button>
+  if (error && !data) return <div className="space-y-3"><ErrorBox text={error} retry={load} />{backButton}</div>
   if (!data) return null
 
   const ecr = data.ecr
@@ -96,7 +99,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     reviewTop.current?.focus({ preventScroll: true })
   }
   return <div className="space-y-4" ref={reviewTop} tabIndex={-1} aria-label="Change review">
-    <button type="button" className={linkStyle} onClick={onBack}>← Back to inbox</button>
+    {backButton}
     <EcrHeader id={ecr.ecr_id} revision={ecr.revision} title={fields.title} priority={fields.priority} status={ecr.status}
       oldPart={oldPart} newPart={newPart} effectiveDate={fields.proposed_effective_date} requester={fields.requester}>
       {stages.map(name => <button type="button" key={name} aria-current={stage === name ? "step" : undefined}
@@ -169,7 +172,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             return <section key={s.id} className={`rounded-lg border p-4 ${s.id === analysis.recommended_scenario ? "border-green-300 bg-green-50" : "border-slate-200"}`} aria-labelledby={`scenario-${s.id}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 id={`scenario-${s.id}`} className="font-semibold">{s.id} · {s.label}</h3>
-                <div className="flex gap-2 text-xs"><Badge value={s.eligible ? "Model eligible" : "Model ineligible"} />{s.id === analysis.recommended_scenario && <Badge value="Recommended" />}</div>
+                <div className="flex gap-2 text-xs"><Badge value={s.eligible ? "Eligible" : "Ineligible"} />{s.id === analysis.recommended_scenario && <Badge value="Recommended" />}</div>
               </div>
               <div className="mt-3 grid gap-4 text-sm lg:grid-cols-2">
                 <div className="space-y-3">
@@ -288,4 +291,4 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   </div>
 }
 
-function Metric({ label, value }: { label: string; value: string }) { return <div className="rounded border bg-slate-50 p-3"><div className="text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold">{value}</div></div> }
+function Metric({ label, value }: { label: string; value: string }) { return <div className="rounded border bg-slate-50 p-3"><div className="text-sm text-slate-500">{label}</div><div className="mt-1 text-xl font-semibold tabular-nums">{value}</div></div> }
