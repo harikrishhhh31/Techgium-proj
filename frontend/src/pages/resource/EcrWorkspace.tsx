@@ -236,7 +236,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
           const missing = readiness?.missing.filter(issue => issue.field === kind) ?? []
           const confirmed = readiness?.mandatory_datasets.includes(kind)
           const update = uploadHistory(overview.activities, kind).find(event => event.action === 'resource.uploaded')
-          return <tr key={kind}><td className="p-2 font-medium">{label}</td><td className="p-2"><Badge value={missing.length ? 'Missing data' : confirmed ? 'Ready' : overview.counts[kind] ? 'Loaded' : 'Optional'} />
+          return <tr key={kind}><td className="p-2 font-medium">{label}</td><td className="p-2"><Badge value={missing.length ? 'Missing data' : confirmed ? 'Ready' : overview.counts[kind] ? 'Loaded' : 'Required'} />
             {missing.length > 0 && <span className="ml-2 text-xs text-red-800">{missing.map(issue => issue.part_number).join(', ')}</span>}</td>
             <td className="p-2">{date(update?.created_at, true)}{update ? ` · ${update.actor}` : ''}</td>
             <td className="p-2"><Link className={linkStyle} to={`${resourcePath}/data/${kind}?ecr=${item.id}&q=${encodeURIComponent(missing[0]?.part_number ?? '')}`}>Open dataset</Link></td></tr>
