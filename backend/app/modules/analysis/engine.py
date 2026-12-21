@@ -308,21 +308,32 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
     capacity = _limit(snapshot, {new["id"]}, "weekly_capacity", effective)
     alternate_quantity = min(base["new_shortage"], capacity) if capacity is not None else base["new_shortage"]
     alternate_order = [(alternate["lead_time_days"], alternate_quantity)] if alternate and alternate_quantity else []
-    stock_feasibility = 85 if base["old_balance"] > 0 and effectivity < horizon * 7 else 0
+    old_has_stock = old_start > 0 or any(quantity > 0 for _, quantity in old_pos)
+    old_has_usage = bool(old_demand) or bool(old_usage)
+    has_new_shortage = base["new_shortage"] > 0
+    can_defer_old_pos = retained_orders != old_pos
+    can_expedite_new_pos = expedited != new_pos
+    can_use_alternate = bool(alternate_order)
+
     alternatives_to_test = (
-        ("S1", "Consume old stock", receipts, True, stock_feasibility, reliability, 85, None, 0),
+        ("S1", "Consume old stock", receipts, True,
+         old_has_stock and old_has_usage and effectivity < horizon * 7,
+         85 if old_has_stock else 0, reliability, 85, None, 0),
         ("S2", "Defer or cancel old-part POs", (retained_orders, new_pos), False,
-         80 if retained_orders != old_pos else 0, reliability, 75, None, None),
+         can_defer_old_pos and old_has_usage,
+         80 if can_defer_old_pos else 0, reliability, 75, None, None),
         ("S3", "Expedite new-part POs", (old_pos, expedited), False,
-         70 if expedited != new_pos else 0, reliability, 65, None, None),
+         can_expedite_new_pos and has_new_shortage,
+         70 if can_expedite_new_pos else 0, reliability, 65, None, None),
         ("S4", "Use an alternate supplier", (old_pos, new_pos + alternate_order), False,
+         can_use_alternate and has_new_shortage,
          (70 if alternate_order and alternate["lead_time_days"] <= effectivity else 35 if alternate_order else 0),
          alternate["on_time_rate"] * 100 if alternate_order else 0, 55,
          alternate["supplier_code"] if alternate_order else None,
          _value(alternate_quantity, unit_prices[1]) if alternate_order else None),
     )
     scenarios = []
-    for (code, label, planned_receipts, consume, feasible, supplier, risk,
+    for (code, label, planned_receipts, consume, eligible, feasible, supplier, risk,
          alternate_code, action_cost) in alternatives_to_test:
         result = _net(stock, demand, planned_receipts, effectivity, horizon, use_old=consume, keep_weeks=False)
         exposure = _exposure(result, effectivity, horizon, safety, unit_prices)
@@ -339,7 +350,7 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
             "implementation_risk": risk,
         }
         scenarios.append({
-            "id": code, "label": label, "eligible": feasible > 0, "score": score_scenario(components),
+            "id": code, "label": label, "eligible": eligible, "score": score_scenario(components),
             "components": {key: round(value, 4) for key, value in components.items()},
             "alternate_supplier_code": alternate_code, "shortage_quantity": shortage, "exposure": exposure,
             "action_cost": action_cost,
