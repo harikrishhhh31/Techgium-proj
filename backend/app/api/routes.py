@@ -8,6 +8,7 @@ from uuid import uuid4
 from app.core.config import settings
 from app.db.session import get_db
 from app.modules.auth.api import require_role
+from app.modules.change.models import ECR as ChangeECR, ECRRevision
 from app.models.models import (
     Part, BOMItem, Inventory, PurchaseOrder, Supplier, DemandHistory,
     EngineeringChangeRequest, DecisionRecord, OutcomeRecord, DepartmentConstraint
@@ -137,6 +138,24 @@ def _ecr_to_dict(ecr: EngineeringChangeRequest):
 def list_ecrs(db: Session = Depends(get_db)):
     rows = db.query(EngineeringChangeRequest).order_by(EngineeringChangeRequest.created_at.desc()).all()
     return [_ecr_to_dict(r) for r in rows]
+
+
+@router.get('/ecrs/ecm-queue', summary="List ECM requests with their current workflow and decision", tags=['change-management'],
+            dependencies=[Depends(require_role('change_manager'))])
+def ecm_queue(db: Session = Depends(get_db)):
+    rows = db.query(EngineeringChangeRequest, ChangeECR, ECRRevision).outerjoin(
+        ChangeECR, ChangeECR.id == EngineeringChangeRequest.extracted_data['module_ecr_id'].as_integer(),
+    ).outerjoin(
+        ECRRevision, (ECRRevision.ecr_id == ChangeECR.id) & (ECRRevision.number == ChangeECR.revision),
+    ).order_by(EngineeringChangeRequest.created_at.desc())
+    return [
+        {**_ecr_to_dict(legacy),
+         'status': change.status if change is not None else legacy.status,
+         'report': {'ecr_id': change.id, 'revision': revision.number,
+                    'impact_summary': revision.impact_summary,
+                    'planner_decision': revision.planner_decision} if revision is not None else None}
+        for legacy, change, revision in rows
+    ]
 
 @router.get('/ecrs/{ecr_id}', summary="Read a legacy engineering change request", tags=['change-management'])
 def get_ecr(ecr_id: int, db: Session = Depends(get_db)):

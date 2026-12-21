@@ -79,7 +79,7 @@ function MainApp() {
       <Route path="/dashboard" element={<Dashboard />} />
       <Route path="/change-control" element={<ChangeControl />} />
       <Route path="/material-planning" element={<MaterialPlanning />} />
-      <Route path="/ecr/:id" element={<ECRDetail />} />
+      <Route path="/ecr/:id" element={<ECRDetail backTo="/resource-planning" />} />
       <Route path="/decisions" element={<DecisionLog />} />
       <Route path="*" element={<Navigate to="/resource-planning" replace />} />
     </Routes>
@@ -93,7 +93,7 @@ function MainApp() {
       <Route path="/change-control" element={<ChangeControl />} />
       <Route path="/material-planning" element={<MaterialPlanning />} />
       <Route path="/resource-planning" element={<ResourcePlanning />} />
-      <Route path="/ecr/:id" element={<ECRDetail />} />
+      <Route path="/ecr/:id" element={<ECRDetail backTo="/planner" />} />
       <Route path="/decisions" element={<DecisionLog />} />
       <Route path="*" element={<Navigate to="/planner" replace />} />
     </Routes>
@@ -103,7 +103,6 @@ function MainApp() {
     ? [
         { to: '/change-control', label: 'New ECR', icon: 'plus' },
         { to: '/my-ecrs', label: 'My ECRs', icon: 'file' },
-        { to: '/feedback-decisions', label: 'Feedback & Decisions', icon: 'feedback' },
       ]
     : nav
 

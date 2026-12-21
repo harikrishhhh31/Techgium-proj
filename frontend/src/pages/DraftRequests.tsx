@@ -2,17 +2,28 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { Notice } from './Notice'
-import { Panel } from './resource/ui'
+import { Loading, Panel, Table, date, linkStyle } from './resource/ui'
+import type { Column } from './resource/ui'
+
+type EcrRow = {
+  id: number
+  ecr_number: string
+  title: string
+  old_part_number: string | null
+  new_part_number: string | null
+  effective_date: string | null
+  status: string | null
+}
 
 export default function DraftRequests() {
-  const [ecrs, setEcrs] = useState<any[]>([])
+  const [ecrs, setEcrs] = useState<EcrRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const load = async () => {
     setLoading(true)
     try {
-      setEcrs(await api.get<any[]>('/ecrs'))
+      setEcrs(await api.get<EcrRow[]>('/ecrs'))
     } catch (err: any) {
       setError(err.message)
     } finally {
@@ -21,16 +32,6 @@ export default function DraftRequests() {
   }
 
   useEffect(() => { load() }, [])
-
-  const submitDraft = async (id: number) => {
-    setError(null)
-    try {
-      await api.post(`/ecrs/${id}/submit`)
-      setEcrs(prev => prev.map(item => item.id === id ? { ...item, status: 'submitted' } : item))
-    } catch (err: any) {
-      setError(err.message)
-    }
-  }
 
   const deleteDraft = async (id: number) => {
     setError(null)
@@ -42,55 +43,38 @@ export default function DraftRequests() {
     }
   }
 
-  const isDraft = (e: any) => (e.status || '').toLowerCase() === 'draft'
+  const isDraft = (e: EcrRow) => e.status?.toLowerCase() === 'draft'
   const drafts = ecrs.filter(isDraft)
   const submitted = ecrs.filter(e => !isDraft(e))
 
-  const table = (rows: any[], empty: string) => (
-    <div className="overflow-auto">
-      <table className="min-w-full text-sm">
-        <thead>
-          <tr className="border-b text-left text-xs font-semibold text-slate-500">
-            <th className="py-2 pr-3">ECR</th>
-            <th className="py-2 pr-3">Title</th>
-            <th className="py-2 pr-3">Old Part</th>
-            <th className="py-2 pr-3">New Part</th>
-            <th className="py-2 pr-3">Effective Date</th>
-            <th className="py-2">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(d => (
-            <tr key={d.id} className="border-b last:border-0">
-              <td className="py-2 pr-3 font-medium">{d.ecr_number}</td>
-              <td className="py-2 pr-3">{d.title}</td>
-              <td className="py-2 pr-3">{d.old_part_number || '-'}</td>
-              <td className="py-2 pr-3">{d.new_part_number || '-'}</td>
-              <td className="py-2 pr-3">{d.effective_date || '-'}</td>
-              <td className="py-2 flex items-center gap-3">
-                <Link to={`/ecr/${d.id}`} className="text-brand-600 hover:underline">View</Link>
-                {isDraft(d) && <button type="button" onClick={() => submitDraft(d.id)} className="text-brand-600 hover:underline">Submit</button>}
-                {isDraft(d) && <button type="button" onClick={() => deleteDraft(d.id)} className="text-red-600 hover:underline">Delete</button>}
-              </td>
-            </tr>
-          ))}
-          {rows.length === 0 && (
-            <tr><td className="py-3 text-slate-500" colSpan={6}>{empty}</td></tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  )
+  const columns: Column<EcrRow>[] = [
+    { id: 'id', label: 'ECR ID', value: row => row.ecr_number,
+      render: row => <Link className={linkStyle} to={`/ecr/${row.id}`}>{row.ecr_number}</Link> },
+    { id: 'title', label: 'Change title', value: row => row.title,
+      render: row => <Link className={`block min-w-44 ${linkStyle}`} to={`/ecr/${row.id}`}>{row.title}</Link> },
+    { id: 'old', label: 'Old part', value: row => row.old_part_number },
+    { id: 'new', label: 'New part', value: row => row.new_part_number },
+    { id: 'effective', label: 'Effective date', value: row => row.effective_date, render: row => date(row.effective_date) },
+    { id: 'action', label: 'Action', fixed: true, value: row => `/ecr/${row.id}`, render: row => (
+      <div className="flex flex-wrap items-center gap-3">
+        <Link className={linkStyle} to={`/ecr/${row.id}`}>View</Link>
+        {isDraft(row) && (
+          <button type="button" className="font-medium text-red-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => deleteDraft(row.id)}>Delete</button>
+        )}
+      </div>
+    ) },
+  ]
 
-  const section = (title: string, rows: any[], empty: string) => (
+  const section = (title: string, rows: EcrRow[], empty: string) => (
     <Panel title={`${title} (${rows.length})`}>
-      {loading ? <div className="text-slate-500">Loading...</div> : table(rows, empty)}
+      {loading ? <Loading label="Loading ECRs" />
+        : <Table rows={rows} columns={columns} getKey={row => row.id} empty={empty} settings={false} />}
     </Panel>
   )
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-500">Draft and submitted ECR requests from Change Management.</p>
+      {/* <p className="text-sm text-slate-500">Draft and submitted ECR requests from Change Management.</p> */}
       <Notice error={error} onClose={() => setError(null)} />
       {section('Drafts', drafts, 'No draft requests saved.')}
       {section('Submitted', submitted, 'No submitted requests yet.')}

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, API_BASE } from '../api/client'
 import { StatusBadge } from './Dashboard'
 import { ExtractionPanel, mergeExtractedFields } from './ecrExtraction'
 import { Notice } from './Notice'
-import { Panel, button, input, primary } from './resource/ui'
+import { Icon, Panel, button, input, primary } from './resource/ui'
 
 const REQUIRED: [string, string][] = [
   ['title', 'Title'], ['old_part_number', 'Old part number'], ['new_part_number', 'New part number'],
@@ -12,10 +12,11 @@ const REQUIRED: [string, string][] = [
   ['reason', 'Reason'], ['description', 'Description'], ['risk_notes', 'Risk notes'],
 ]
 
-export default function ECRDetail() {
+export default function ECRDetail({ backTo = '/my-ecrs' }: { backTo?: string }) {
   const { id } = useParams()
   const ecrId = Number(id)
   const navigate = useNavigate()
+  const location = useLocation()
   const [ecr, setEcr] = useState<any>(null)
   const [parts, setParts] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -125,13 +126,17 @@ export default function ECRDetail() {
     } catch (err: any) { setError(err.message) } finally { setExtracting(false) }
   }
 
-  if (loading) return <div className="text-slate-500">Loading ECR...</div>
-  if (error && !ecr) return <div className="bg-red-50 text-red-700 p-4 rounded border">Error: {error}</div>
+  const back = <Link className={button} to={location.state?.backTo ?? backTo}>
+    <Icon name="chevron" className="h-4 w-4 rotate-180" /> Back
+  </Link>
+  if (loading) return <div className="space-y-4">{back}<p className="text-slate-500">Loading ECR...</p></div>
+  if (error && !ecr) return <div className="space-y-4">{back}<p className="bg-red-50 text-red-700 p-4 rounded border">Error: {error}</p></div>
 
   const isDraft = (ecr?.status || '').toLowerCase() === 'draft'
 
   return (
     <div className="space-y-4">
+      <div>{back}</div>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <strong className="text-xs text-brand-700">{ecr?.ecr_number}</strong>

@@ -49,7 +49,7 @@ export default function DecisionLog() {
         <Panel title="Decisions">
           <div className="overflow-auto max-h-[420px]">
             <table className="min-w-full text-sm">
-              <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">ID</th><th className="py-2 pr-2">ECR</th><th className="py-2 pr-2">Decision</th><th className="py-2 pr-2">Selected</th><th className="py-2 pr-2">By</th><th className="py-2">When</th></tr></thead>
+              <thead className="text-xs font-semibold"><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">ID</th><th className="py-2 pr-2">ECR</th><th className="py-2 pr-2">Decision</th><th className="py-2 pr-2">Selected</th><th className="py-2 pr-2">By</th><th className="py-2">When</th></tr></thead>
               <tbody>
                 {decisions.map(d => (
                   <tr key={d.id} className="border-b last:border-0 hover:bg-slate-50 cursor-pointer" onClick={()=>{ setSelected(d); setOutcomeForm(f=>({...f, decision_id: String(d.id)})) }}>
@@ -58,7 +58,7 @@ export default function DecisionLog() {
                     <td className="py-2 pr-2"><StatusBadge status={d.decision} /></td>
                     <td className="py-2 pr-2">{d.selected_scenario} <span className="text-xs text-slate-400">(rec: {d.recommended_scenario || '-'})</span></td>
                     <td className="py-2 pr-2">{d.decided_by}</td>
-                    <td className="py-2 text-xs">{new Date(d.decided_at).toLocaleString()}</td>
+                    <td className="py-2">{new Date(d.decided_at).toLocaleString()}</td>
                   </tr>
                 ))}
                 {decisions.length===0 && <tr><td colSpan={6} className="py-3 text-slate-500">No decisions recorded yet.</td></tr>}
@@ -97,7 +97,7 @@ export default function DecisionLog() {
       <Panel title="Outcome Records">
         <div className="overflow-auto">
           <table className="min-w-full text-sm">
-            <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">ID</th><th className="py-2 pr-2">Decision</th><th className="py-2 pr-2">Actual shortage</th><th className="py-2 pr-2">Actual cost</th><th className="py-2 pr-2">Prediction error</th><th className="py-2">Notes</th></tr></thead>
+            <thead className="text-xs font-semibold"><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">ID</th><th className="py-2 pr-2">Decision</th><th className="py-2 pr-2">Actual shortage</th><th className="py-2 pr-2">Actual cost</th><th className="py-2 pr-2">Prediction error</th><th className="py-2">Notes</th></tr></thead>
             <tbody>
               {outcomes.map(o => (
                 <tr key={o.id} className="border-b last:border-0">
@@ -105,7 +105,7 @@ export default function DecisionLog() {
                   <td className="py-2 pr-2">{o.decision_id}</td>
                   <td className="py-2 pr-2">{o.actual_shortage_qty ?? '-'}</td>
                   <td className="py-2 pr-2">{o.actual_cost ?? '-'}</td>
-                  <td className="py-2 pr-2 text-xs">{o.prediction_error ? JSON.stringify(o.prediction_error) : '-'}</td>
+                  <td className="py-2 pr-2">{o.prediction_error ? JSON.stringify(o.prediction_error) : '-'}</td>
                   <td className="py-2">{o.notes || '-'}</td>
                 </tr>
               ))}

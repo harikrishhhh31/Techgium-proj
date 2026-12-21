@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import noDataImage from '../assets/no-dataset-records-no-bg.png'
 import noEcrQueueImage from '../assets/no-ecr-queue.webp'
 import { RoleHandoff } from './resource/RoleHandoff'
@@ -34,19 +34,25 @@ type Workspace = {
 }
 
 const ecrLabel = (ecr: any) => `${ecr.ecr_number || `ECR-${ecr.id}`} — ${ecr.title || 'Untitled'}`
-const decisionStatuses = ['under_review', 'with planner', 'with_planner', 'held', 'returned', 'approved', 'approved_with_conditions', 'approved with conditions', 'rejected']
-const resourceStatuses = ['submitted', 'with resource', 'with_resource']
+const isDraft = (row: EcrRow) => row.status === 'draft'
+const hasCompletedDecision = (row: EcrRow) => {
+  const decision = row.report?.planner_decision?.decision
+  return typeof decision === 'string' && decision !== '' && decision !== 'hold'
+}
 
 type EcmStage = 'draft' | 'with-resource' | 'decisions'
-const ecmStages: { key: EcmStage; label: string; match: (s: string) => boolean }[] = [
-  { key: 'draft', label: 'Draft', match: s => s === 'draft' },
-  { key: 'with-resource', label: 'With resource', match: s => resourceStatuses.includes(s) },
-  { key: 'decisions', label: 'Planner decisions', match: s => decisionStatuses.includes(s) },
+const ecmStages: { key: EcmStage; label: string; match: (row: EcrRow) => boolean }[] = [
+  { key: 'draft', label: 'Draft', match: isDraft },
+  { key: 'with-resource', label: 'With resource', match: row => !isDraft(row) && !hasCompletedDecision(row) },
+  { key: 'decisions', label: 'Planner decisions', match: hasCompletedDecision },
 ]
 
 function ChangeManagerDashboard() {
   const [rows, setRows] = useState<EcrRow[] | null>(null)
-  const [stage, setStage] = useState<EcmStage>('draft')
+  const [params, setParams] = useSearchParams()
+  const activeStage = ecmStages.find(item => item.key === params.get('stage')) ?? ecmStages[0]
+  const stage = activeStage.key
+  const queuePath = `/?stage=${stage}`
   const [unavailable, setUnavailable] = useState(false)
   const [query, setQuery] = useState('')
   const [priority, setPriority] = useState('')
@@ -54,45 +60,40 @@ function ChangeManagerDashboard() {
   const [end, setEnd] = useState('')
 
   useEffect(() => {
-    const controller = new AbortController()
-    setRows(null); setUnavailable(false)
-    api.get<any[]>('/ecrs', controller.signal).then(async ecrs => {
-      if (controller.signal.aborted) return
-      const norm = (s: string) => (s || '').toLowerCase()
-      const decisionEcrs = ecrs.filter(ecr => decisionStatuses.includes(norm(ecr.status)))
-      const reports = new Map<number, ReviewReport | null>()
-      await Promise.all(decisionEcrs.map(async ecr => {
-        try {
-          const r = await api.get<ReviewReport>(`/change-control/ecrs/${ecr.id}/review`, controller.signal)
-          reports.set(ecr.id, r)
-        } catch {
-          reports.set(ecr.id, null)
-        }
-      }))
-      if (controller.signal.aborted) return
-      setRows(ecrs.map((ecr: any) => ({
-        id: ecr.id,
-        ecr_number: ecr.ecr_number || `ECR-${ecr.id}`,
-        title: ecr.title || 'Untitled',
-        old_part_number: ecr.old_part_number || '—',
-        new_part_number: ecr.new_part_number || '—',
-        priority: ecr.priority || 'Medium',
-        effective_date: ecr.effective_date || ecr.proposed_effective_date || '',
-        status: norm(ecr.status),
-        report: reports.get(ecr.id) ?? null,
-      })))
-    }, () => {
-      if (!controller.signal.aborted) setUnavailable(true)
-    })
-    return () => controller.abort()
-  }, [])
+    let controller: AbortController | undefined
+    const load = () => {
+      controller?.abort()
+      const request = new AbortController()
+      controller = request
+      api.get<EcrRow[]>('/ecrs/ecm-queue', request.signal).then(ecrs => {
+        if (request.signal.aborted) return
+        setRows(ecrs.map(ecr => ({
+          ...ecr,
+          ecr_number: ecr.ecr_number || `ECR-${ecr.id}`,
+          title: ecr.title || 'Untitled',
+          old_part_number: ecr.old_part_number || '—',
+          new_part_number: ecr.new_part_number || '—',
+          priority: ecr.priority || 'Medium',
+          effective_date: ecr.effective_date || '',
+          status: (ecr.status || '').toLowerCase(),
+        })))
+        setUnavailable(false)
+      }, () => {
+        if (!request.signal.aborted) setUnavailable(true)
+      })
+    }
+    load()
+    window.addEventListener('focus', load)
+    return () => {
+      window.removeEventListener('focus', load)
+      controller?.abort()
+    }
+  }, [stage])
 
   if (unavailable) return <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>
   if (rows === null) return <Loading label="Loading workspace figures" />
 
-  const norm = (s: string) => (s || '').toLowerCase()
-  const activeStage = ecmStages.find(s => s.key === stage)!
-  const baseRows = rows.filter(r => activeStage.match(norm(r.status)))
+  const baseRows = rows.filter(activeStage.match)
   const bounds = dateBounds(baseRows.map(r => r.effective_date).filter(Boolean))
   const q = query.trim().toLowerCase()
   const filtered = baseRows.filter(item =>
@@ -119,8 +120,8 @@ function ChangeManagerDashboard() {
   }
 
   const columns: Column<EcrRow>[] = [
-    { id: 'id', label: 'ECR ID', value: x => x.ecr_number, render: x => <Link className={linkStyle} to={`/ecr/${x.id}`}>{x.ecr_number}</Link> },
-    { id: 'title', label: 'Change title', value: x => x.title, render: x => <Link className={'block min-w-44 ' + linkStyle} to={`/ecr/${x.id}`}>{x.title}</Link> },
+    { id: 'id', label: 'ECR ID', value: x => x.ecr_number, render: x => <Link className={linkStyle} to={`/ecr/${x.id}`} state={{ backTo: queuePath }}>{x.ecr_number}</Link> },
+    { id: 'title', label: 'Change title', value: x => x.title, render: x => <Link className={'block min-w-44 ' + linkStyle} to={`/ecr/${x.id}`} state={{ backTo: queuePath }}>{x.title}</Link> },
     { id: 'old', label: 'Old part', value: x => x.old_part_number },
     { id: 'new', label: 'New part', value: x => x.new_part_number },
     { id: 'priority', label: 'Priority', value: x => x.priority, render: x => <Badge value={x.priority} /> },
@@ -129,9 +130,14 @@ function ChangeManagerDashboard() {
 
   if (stage === 'decisions') {
     columns.push(
-      { id: 'decision', label: 'Decision', fixed: true, value: decisionText, render: x => <Badge value={decisionText(x)} /> },
+      { id: 'decision', label: 'Decision', fixed: true, value: decisionText, render: x => (
+        <div className="space-y-1">
+          <Badge value={human(x.status)} />
+          {x.report?.planner_decision?.reason && <p className="break-words">{x.report.planner_decision.reason}</p>}
+        </div>
+      ) },
       { id: 'summary', label: 'Result summary report', value: reportSummaryText, render: x => (
-        <div className="max-w-xs text-xs text-slate-700">
+        <div className="max-w-xs text-slate-700">
           <div>{reportSummaryText(x)}</div>
           {x.report?.planner_decision?.conditions && (
             <div className="mt-1 text-slate-500">
@@ -148,13 +154,13 @@ function ChangeManagerDashboard() {
 
   columns.push({
     id: 'action', label: 'Next step', fixed: true, value: x => `/ecr/${x.id}`, render: x => {
-      if (stage === 'decisions' && norm(x.status) === 'returned') {
+      if (stage === 'decisions' && x.status === 'returned') {
         return <Link className={linkStyle + ' whitespace-nowrap'} to="/change-control">Fix and resubmit →</Link>
       }
       if (stage === 'draft') {
         return <Link className={linkStyle + ' whitespace-nowrap'} to="/my-ecrs">Manage draft →</Link>
       }
-      return <Link className={linkStyle + ' whitespace-nowrap'} to={`/ecr/${x.id}`}>View ECR →</Link>
+      return <Link className={linkStyle + ' whitespace-nowrap'} to={`/ecr/${x.id}`} state={{ backTo: queuePath }}>View ECR →</Link>
     },
   })
 
@@ -163,9 +169,9 @@ function ChangeManagerDashboard() {
       <nav aria-label="ECM stages" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {ecmStages.map(item => {
           const active = item.key === stage
-          const count = rows.filter(r => item.match(norm(r.status))).length
+          const count = rows.filter(item.match).length
           return (
-            <button key={item.key} type="button" onClick={() => setStage(item.key)} aria-pressed={active}
+            <button key={item.key} type="button" onClick={() => setParams({ stage: item.key }, { replace: true })} aria-pressed={active}
               className={'rounded-lg border px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-brand-500 ' +
                 (active ? 'border-brand-900 bg-brand-900 text-white' : 'border-slate-200 bg-white text-slate-800 hover:border-brand-500')}>
               <span className="block text-sm">{item.label}</span>
