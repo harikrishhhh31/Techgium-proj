@@ -29,7 +29,7 @@ export default function FeedbackDecisions() {
           <div className="overflow-auto">
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="text-left text-slate-500 border-b">
+                <tr className="border-b text-left text-xs font-semibold text-slate-500">
                   <th className="py-2 pr-3">ECR</th>
                   <th className="py-2 pr-3">Title</th>
                   <th className="py-2 pr-3">Status</th>

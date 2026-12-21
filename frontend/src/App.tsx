@@ -15,7 +15,7 @@ import { ReadOnlyDatasets } from './pages/resource/Datasets'
 import ResourceWorkspace from './pages/resource/ResourceWorkspace'
 import PlannerWorkspace from './pages/planner/PlannerWorkspace'
 import ResourceManagerDocs from './pages/docs/ResourceManagerDocs'
-import { Icon } from './pages/resource/ui'
+import { Icon, workspaceTypography } from './pages/resource/ui'
 
 const docsMode = typeof window !== 'undefined' && (window.location.hostname.startsWith('docs.') || window.location.pathname.startsWith('/docs'))
 
@@ -116,7 +116,7 @@ function MainApp() {
   const rootLabel = workspace ? workspaces[workspace].title : 'Home'
 
   return (
-    <div className="flex h-screen min-h-0 bg-slate-100 text-sm text-slate-900">
+    <div className={`flex h-screen min-h-0 bg-slate-100 text-slate-900 ${workspaceTypography.body}`}>
       <aside aria-label="Main sidebar" className={`flex shrink-0 flex-col bg-brand-900 text-white ${collapsed ? 'w-14' : 'w-52 xl:w-64'}`}>
         <div className={`flex items-center border-b border-white/10 ${collapsed ? 'justify-center p-3' : 'justify-between gap-3 px-4 py-4'}`}>
           <div className="flex items-center gap-3">
@@ -159,11 +159,11 @@ function MainApp() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <header className="sticky top-0 z-10 shrink-0 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
+          <nav aria-label="Breadcrumb" className={`flex flex-wrap items-center gap-1 text-slate-500 ${workspaceTypography.breadcrumb}`}>
             <Link to="/" className="hover:text-brand-700">{rootLabel}</Link>
             {pageTitle !== rootLabel && <><Icon name="chevron" className="h-3 w-3" /><span>{pageTitle}</span></>}
           </nav>
-          <h1 className="truncate text-xl font-semibold">{pageTitle}</h1>
+          <h1 className={`truncate ${workspaceTypography.title}`}>{pageTitle}</h1>
         </header>
         <main className="flex-1 p-4 lg:p-6">
           <Routes>
