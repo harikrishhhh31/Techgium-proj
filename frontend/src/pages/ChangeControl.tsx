@@ -34,17 +34,23 @@ export default function ChangeControl() {
     setMsg(null)
   }
 
+  const REQUIRED: [keyof typeof form, string][] = [
+    ['title', 'Title'], ['old_part_number', 'Old part number'], ['new_part_number', 'New part number'],
+    ['effective_date', 'Effective date'], ['priority', 'Priority'], ['requested_by', 'Requested by'],
+    ['reason', 'Reason'], ['description', 'Description'], ['risk_notes', 'Risk notes'],
+  ]
+
   const saveEcr = async (status: 'draft' | 'submitted') => {
     setError(null); setMsg(null)
-    // only title and reason are required to create an ECR
-    const empty = (['title', 'reason'] as const).filter(key => !form[key].trim())
-    if (empty.length) { setError(`Fill the required fields before saving the ECR: ${empty.join(', ')}.`); return }
+    const empty = REQUIRED.filter(([key]) => !String(form[key]).trim()).map(([, label]) => label)
+    if (!justification) empty.push('Attachment')
+    if (empty.length) { setError(`Complete all fields before ${status === 'submitted' ? 'submitting' : 'saving'}: ${empty.join(', ')}.`); return }
     try {
       const created = await api.post<any>('/ecrs', { ...form, status: justification ? 'draft' : status, effective_date: form.effective_date || null, old_part_number: form.old_part_number || null, new_part_number: form.new_part_number || null })
       if (justification) await api.upload(`/ecrs/${created.id}/justification`, justification)
       if (justification && status === 'submitted') await api.post(`/ecrs/${created.id}/submit`)
       resetForm()
-      setMsg(status === 'draft' ? 'ECR saved in My ECRs as a draft.' : 'ECR submitted to Resource Planning.')
+      setMsg(status === 'draft' ? 'Draft saved.' : 'ECR submitted.')
       await load()
     } catch (err: any) { setError(err.message) }
   }
@@ -60,7 +66,7 @@ export default function ChangeControl() {
       const res = await api.post<any>('/ecrs/extract', { text: extractText })
       setExtracted(res)
       setForm(f => mergeExtractedFields(f, res, parts, extractText))
-      setMsg(res.validation?.valid ? 'Extraction succeeded. Review and create ECR.' : 'Extraction completed with validation issues. Review before creating.')
+      setMsg(res.validation?.valid ? 'Fields extracted. Review before saving.' : 'Extracted with issues. Review the fields.')
     } catch (err: any) { setError(err.message) } finally { setExtracting(false) }
   }
 
@@ -69,7 +75,7 @@ export default function ChangeControl() {
     <div className="space-y-4">
       <p className="text-sm text-slate-500">Submit engineering change requests, extract structured fields, and trigger impact analysis.</p>
       <Notice error={error} onClose={() => setError(null)} />
-      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border">{msg}</div>}
+      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border text-sm">{msg}</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <ExtractionPanel text={extractText} onTextChange={setExtractText} onExtract={doExtract} extracting={extracting} extracted={extracted} />

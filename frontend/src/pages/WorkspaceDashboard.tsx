@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import noDataImage from '../assets/no-dataset-records-no-bg.png'
 import { RoleHandoff } from './resource/RoleHandoff'
 import { api } from '../api/client'
 import type { WorkspaceRole } from '../api/client'
 import { Icon, Loading } from './resource/ui'
 
-type Metric = { label: string; value: number }
+type Detail = { id: string | number; title: string; meta?: string; to?: string }
+type Metric = { label: string; value: number; items: Detail[] }
 type Workspace = {
   title: string
   links: { to: string; label: string; icon: string }[]
   load: (signal: AbortSignal) => Promise<Metric[]>
 }
+
+const ecrLabel = (ecr: any) => `${ecr.ecr_number || `ECR-${ecr.id}`} — ${ecr.title || 'Untitled'}`
 
 export const workspaces: Record<WorkspaceRole, Workspace> = {
   change_manager: {
@@ -21,12 +25,16 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
       { to: '/feedback-decisions', label: 'Feedback & Decisions', icon: 'feedback' },
     ],
     async load(signal) {
-      const ecrs = await api.get<{ status: string }[]>('/ecrs', signal)
+      const ecrs = await api.get<any[]>('/ecrs', signal)
       const norm = (s: string) => (s || '').toLowerCase()
+      const bucket = (label: string, match: (s: string) => boolean): Metric => {
+        const items = ecrs.filter(ecr => match(norm(ecr.status)))
+        return { label, value: items.length, items: items.map((ecr: any) => ({ id: ecr.id, title: ecrLabel(ecr), meta: ecr.status, to: `/ecr/${ecr.id}` })) }
+      }
       return [
-        { label: 'Draft', value: ecrs.filter(ecr => norm(ecr.status) === 'draft').length },
-        { label: 'With resource', value: ecrs.filter(ecr => ['submitted', 'with resource', 'with_resource'].includes(norm(ecr.status))).length },
-        { label: 'With planner', value: ecrs.filter(ecr => ['under_review', 'with planner', 'with_planner', 'held'].includes(norm(ecr.status))).length },
+        bucket('Draft', s => s === 'draft'),
+        bucket('With resource', s => ['submitted', 'with resource', 'with_resource'].includes(s)),
+        bucket('With planner', s => ['under_review', 'with planner', 'with_planner', 'held'].includes(s)),
       ]
     },
   },
@@ -37,13 +45,14 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
       { to: '/material-planning', label: 'Material Planning', icon: 'data' },
     ],
     async load(signal) {
-      const inbox = await api.get<{ status: string; active_conflicts: { severity: string }[] }[]>('/planner/inbox', signal)
+      const inbox = await api.get<any[]>('/planner/inbox', signal)
+      const item = (ecr: any): Detail => ({ id: ecr.id, title: ecrLabel(ecr), meta: ecr.status })
+      const high = inbox.filter((ecr: any) => (ecr.active_conflicts || []).some((c: any) => ['high', 'critical'].includes(c.severity)))
+      const review = inbox.filter((ecr: any) => ecr.status === 'under_review')
       return [
-        { label: 'ECRs in the inbox', value: inbox.length },
-        { label: 'Under review', value: inbox.filter(ecr => ecr.status === 'under_review').length },
-        { label: 'With high or critical conflicts', value: inbox.filter(ecr =>
-          ecr.active_conflicts.some(conflict => ['high', 'critical'].includes(conflict.severity)),
-        ).length },
+        { label: 'ECRs in the inbox', value: inbox.length, items: inbox.map(item) },
+        { label: 'Under review', value: review.length, items: review.map(item) },
+        { label: 'With high or critical conflicts', value: high.length, items: high.map(item) },
       ]
     },
   },
@@ -55,13 +64,16 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
     ],
     async load(signal) {
       const [orders, suppliers] = await Promise.all([
-        api.get<{ schedule_lines: unknown[] }[]>('/resource-planning/open-purchase-orders', signal),
-        api.get<unknown[]>('/resource-planning/supplier-lead-times', signal),
+        api.get<any[]>('/resource-planning/open-purchase-orders', signal),
+        api.get<any[]>('/resource-planning/supplier-lead-times', signal),
       ])
+      const lines = orders.flatMap((order: any) => (order.schedule_lines || []).map((line: any, i: number) => ({
+        id: `${order.po_number}-${i}`, title: `${order.po_number} / line ${line.schedule_line ?? i + 1}`, meta: order.supplier_code,
+      })))
       return [
-        { label: 'Open purchase orders', value: orders.length },
-        { label: 'Open schedule lines', value: orders.reduce((total, order) => total + order.schedule_lines.length, 0) },
-        { label: 'Suppliers with lead-time data', value: suppliers.length },
+        { label: 'Open purchase orders', value: orders.length, items: orders.map((o: any) => ({ id: o.po_number, title: o.po_number, meta: o.supplier_code })) },
+        { label: 'Open schedule lines', value: lines.length, items: lines },
+        { label: 'Suppliers with lead-time data', value: suppliers.length, items: suppliers.map((s: any) => ({ id: s.supplier_code || s.id || s.name, title: s.supplier_code || s.name || 'Supplier', meta: s.name && s.supplier_code ? s.name : undefined })) },
       ]
     },
   },
@@ -70,12 +82,14 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
 export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
   const workspace = workspaces[role]
   const [metrics, setMetrics] = useState<Metric[] | null>(null)
+  const [selected, setSelected] = useState<Metric | null>(null)
   const [unavailable, setUnavailable] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
+    setMetrics(null); setSelected(null); setUnavailable(false)
     workspace.load(controller.signal).then(
-      value => { if (!controller.signal.aborted) setMetrics(value) },
+      value => { if (!controller.signal.aborted) { setMetrics(value); setSelected(value[0] ?? null) } },
       () => { if (!controller.signal.aborted) setUnavailable(true) },
     )
     return () => controller.abort()
@@ -101,13 +115,41 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
       {metrics === null && !unavailable && <Loading label="Loading workspace figures" />}
       {metrics && (
         <dl className="grid gap-4 sm:grid-cols-3">
-          {metrics.map(({ label, value }) => (
-            <div key={label} className="rounded-lg border border-slate-200 bg-white p-4">
-              <dt className="text-sm text-slate-600">{label}</dt>
-              <dd className="mt-2 text-2xl font-semibold tabular-nums">{value}</dd>
-            </div>
-          ))}
+          {metrics.map(metric => {
+            const active = selected?.label === metric.label
+            return <button type="button" key={metric.label} onClick={() => setSelected(metric)}
+              className={`rounded-lg border bg-white p-4 text-left transition-colors ${active ? 'border-brand-500 ring-1 ring-brand-500' : 'border-slate-200 hover:border-slate-300'}`}
+              aria-pressed={active}>
+              <dt className="text-sm text-slate-600">{metric.label}</dt>
+              <dd className="mt-2 text-2xl font-semibold tabular-nums">{metric.value}</dd>
+            </button>
+          })}
         </dl>
+      )}
+      {metrics && selected && (
+        <div className="rounded-lg border border-slate-200 bg-white">
+          <div className="border-b px-4 py-3">
+            <h3 className="text-sm font-semibold">{selected.label}</h3>
+            <p className="text-xs text-slate-500">{selected.value} item{selected.value === 1 ? '' : 's'}</p>
+          </div>
+          {selected.items.length === 0
+            ? <div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-sm text-slate-600">
+                <img src={noDataImage} alt="" className="max-h-48 w-auto max-w-full" />
+                <p>No {selected.label.toLowerCase()} records.</p>
+              </div>
+            : <ul className="divide-y">
+                {selected.items.map(item => (
+                  <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                    <div className="min-w-0">
+                      {item.to ? <Link to={item.to} className="font-medium text-brand-700 hover:underline">{item.title}</Link>
+                        : <span className="font-medium text-slate-800">{item.title}</span>}
+                      {item.meta && <div className="text-xs text-slate-500">{item.meta}</div>}
+                    </div>
+                    {item.to && <Link to={item.to} className="shrink-0 text-xs text-brand-700 hover:underline">Open</Link>}
+                  </li>
+                ))}
+              </ul>}
+        </div>
       )}
       {role !== 'change_manager' && links}
     </section>

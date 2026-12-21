@@ -32,7 +32,7 @@ export default function DecisionLog() {
         actual_implementation_date: outcomeForm.actual_implementation_date || null,
         notes: outcomeForm.notes || null
       })
-      setMsg('Outcome recorded. Prediction error computed when possible.')
+      setMsg('Outcome recorded.')
       setOutcomeForm({ decision_id: '', actual_shortage_qty: '', actual_cost: '', actual_implementation_date: '', notes: '' })
       await load()
     } catch (err:any) { setError(err.message) }
@@ -43,7 +43,7 @@ export default function DecisionLog() {
     <div className="space-y-4">
       <p className="text-sm text-slate-500">Human decisions, reasons, and recorded outcomes for future model evaluation.</p>
       <Notice error={error} onClose={() => setError(null)} />
-      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border">{msg}</div>}
+      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border text-sm">{msg}</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <Panel title="Decisions">

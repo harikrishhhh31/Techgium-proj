@@ -6,6 +6,12 @@ import { ExtractionPanel, mergeExtractedFields } from './ecrExtraction'
 import { Notice } from './Notice'
 import { Panel, button, input, primary } from './resource/ui'
 
+const REQUIRED: [string, string][] = [
+  ['title', 'Title'], ['old_part_number', 'Old part number'], ['new_part_number', 'New part number'],
+  ['effective_date', 'Effective date'], ['priority', 'Priority'], ['requested_by', 'Requested by'],
+  ['reason', 'Reason'], ['description', 'Description'], ['risk_notes', 'Risk notes'],
+]
+
 export default function ECRDetail() {
   const { id } = useParams()
   const ecrId = Number(id)
@@ -47,16 +53,17 @@ export default function ECRDetail() {
   }
   useEffect(() => { load() }, [ecrId])
 
-  const hasEmptyFields = () => {
-    // only title and reason are required to create or submit an ECR
-    const empty = (['title', 'reason'] as const).filter(key => !form[key].trim())
-    if (empty.length) { setError(`Fill the required fields before saving the ECR: ${empty.join(', ')}.`); return true }
-    return false
+  const hasEmptyFields = (action: 'saving' | 'submitting') => {
+    const empty = REQUIRED.filter(([key]) => !String((form as any)[key] || '').trim()).map(([, label]) => label)
+    if (!justification && !ecr?.justification_path) empty.push('Attachment')
+    if (!empty.length) return false
+    setError(`Complete all fields before ${action}: ${empty.join(', ')}.`)
+    return true
   }
 
   const save = async () => {
     setError(null); setMsg(null)
-    if (hasEmptyFields()) return
+    if (hasEmptyFields('saving')) return
     setSaving(true)
     try {
       const updated = await api.put<any>(`/ecrs/${ecrId}`, {
@@ -73,7 +80,7 @@ export default function ECRDetail() {
 
   const submitDraft = async () => {
     setError(null); setMsg(null)
-    if (hasEmptyFields()) return
+    if (hasEmptyFields('submitting')) return
     setSaving(true)
     try {
       await api.put(`/ecrs/${ecrId}`, {
@@ -114,7 +121,7 @@ export default function ECRDetail() {
       const res = await api.post<any>('/ecrs/extract', { text: extractText })
       setExtracted(res)
       setForm(f => mergeExtractedFields(f, res, parts, extractText))
-      setMsg(res.validation?.valid ? 'Extraction succeeded. Review the filled fields.' : 'Extraction completed with validation issues. Review the filled fields.')
+      setMsg(res.validation?.valid ? 'Fields extracted. Review before saving.' : 'Extracted with issues. Review the fields.')
     } catch (err: any) { setError(err.message) } finally { setExtracting(false) }
   }
 
@@ -144,7 +151,7 @@ export default function ECRDetail() {
       </div>
 
       <Notice error={error} onClose={() => setError(null)} />
-      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border">{msg}</div>}
+      {msg && <div className="bg-green-50 text-green-700 p-3 rounded border text-sm">{msg}</div>}
 
       <div className={`grid grid-cols-1 gap-6 ${isDraft ? 'xl:grid-cols-2' : ''}`}>
         {isDraft && <ExtractionPanel text={extractText} onTextChange={setExtractText} onExtract={doExtract} extracting={extracting} extracted={extracted} />}

@@ -56,7 +56,6 @@ export default function DraftRequests() {
             <th className="py-2 pr-3">Old Part</th>
             <th className="py-2 pr-3">New Part</th>
             <th className="py-2 pr-3">Effective Date</th>
-            <th className="py-2 pr-3">Status</th>
             <th className="py-2">Action</th>
           </tr>
         </thead>
@@ -68,7 +67,6 @@ export default function DraftRequests() {
               <td className="py-2 pr-3">{d.old_part_number || '-'}</td>
               <td className="py-2 pr-3">{d.new_part_number || '-'}</td>
               <td className="py-2 pr-3">{d.effective_date || '-'}</td>
-              <td className="py-2 pr-3 capitalize">{d.status || '-'}</td>
               <td className="py-2 flex items-center gap-3">
                 <Link to={`/ecr/${d.id}`} className="text-brand-600 hover:underline">View</Link>
                 {isDraft(d) && <button type="button" onClick={() => submitDraft(d.id)} className="text-brand-600 hover:underline">Submit</button>}
@@ -77,7 +75,7 @@ export default function DraftRequests() {
             </tr>
           ))}
           {rows.length === 0 && (
-            <tr><td className="py-3 text-slate-500" colSpan={7}>{empty}</td></tr>
+            <tr><td className="py-3 text-slate-500" colSpan={6}>{empty}</td></tr>
           )}
         </tbody>
       </table>
