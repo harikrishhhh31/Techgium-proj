@@ -1,12 +1,31 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import noDataImage from '../assets/no-dataset-records-no-bg.png'
+import noEcrQueueImage from '../assets/no-ecr-queue.webp'
 import { RoleHandoff } from './resource/RoleHandoff'
 import { api } from '../api/client'
 import type { WorkspaceRole } from '../api/client'
-import { Icon, Loading } from './resource/ui'
+import { Badge, Field, Icon, Loading, Panel, Table, date, dateBounds, human, input, linkStyle, number } from './resource/ui'
+import type { Column } from './resource/ui'
 
-type Detail = { id: string | number; title: string; meta?: string; to?: string }
+type ReviewReport = {
+  ecr_id: number
+  revision: number
+  impact_summary: Record<string, any> | null
+  planner_decision: Record<string, any> | null
+}
+type EcrRow = {
+  id: number
+  ecr_number: string
+  title: string
+  old_part_number: string
+  new_part_number: string
+  priority: string
+  effective_date: string
+  status: string
+  report?: ReviewReport | null
+}
+type Detail = { id: string | number; title: string; meta?: string; to?: string; report?: ReviewReport | null; status?: string }
 type Metric = { label: string; value: number; items: Detail[] }
 type Workspace = {
   title: string
@@ -15,28 +34,199 @@ type Workspace = {
 }
 
 const ecrLabel = (ecr: any) => `${ecr.ecr_number || `ECR-${ecr.id}`} — ${ecr.title || 'Untitled'}`
+const decisionStatuses = ['under_review', 'with planner', 'with_planner', 'held', 'returned', 'approved', 'approved_with_conditions', 'approved with conditions', 'rejected']
+const resourceStatuses = ['submitted', 'with resource', 'with_resource']
+
+type EcmStage = 'draft' | 'with-resource' | 'decisions'
+const ecmStages: { key: EcmStage; label: string; match: (s: string) => boolean }[] = [
+  { key: 'draft', label: 'Draft', match: s => s === 'draft' },
+  { key: 'with-resource', label: 'With resource', match: s => resourceStatuses.includes(s) },
+  { key: 'decisions', label: 'Planner decisions', match: s => decisionStatuses.includes(s) },
+]
+
+function ChangeManagerDashboard() {
+  const [rows, setRows] = useState<EcrRow[] | null>(null)
+  const [stage, setStage] = useState<EcmStage>('draft')
+  const [unavailable, setUnavailable] = useState(false)
+  const [query, setQuery] = useState('')
+  const [priority, setPriority] = useState('')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setRows(null); setUnavailable(false)
+    api.get<any[]>('/ecrs', controller.signal).then(async ecrs => {
+      if (controller.signal.aborted) return
+      const norm = (s: string) => (s || '').toLowerCase()
+      const decisionEcrs = ecrs.filter(ecr => decisionStatuses.includes(norm(ecr.status)))
+      const reports = new Map<number, ReviewReport | null>()
+      await Promise.all(decisionEcrs.map(async ecr => {
+        try {
+          const r = await api.get<ReviewReport>(`/change-control/ecrs/${ecr.id}/review`, controller.signal)
+          reports.set(ecr.id, r)
+        } catch {
+          reports.set(ecr.id, null)
+        }
+      }))
+      if (controller.signal.aborted) return
+      setRows(ecrs.map((ecr: any) => ({
+        id: ecr.id,
+        ecr_number: ecr.ecr_number || `ECR-${ecr.id}`,
+        title: ecr.title || 'Untitled',
+        old_part_number: ecr.old_part_number || '—',
+        new_part_number: ecr.new_part_number || '—',
+        priority: ecr.priority || 'Medium',
+        effective_date: ecr.effective_date || ecr.proposed_effective_date || '',
+        status: norm(ecr.status),
+        report: reports.get(ecr.id) ?? null,
+      })))
+    }, () => {
+      if (!controller.signal.aborted) setUnavailable(true)
+    })
+    return () => controller.abort()
+  }, [])
+
+  if (unavailable) return <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>
+  if (rows === null) return <Loading label="Loading workspace figures" />
+
+  const norm = (s: string) => (s || '').toLowerCase()
+  const activeStage = ecmStages.find(s => s.key === stage)!
+  const baseRows = rows.filter(r => activeStage.match(norm(r.status)))
+  const bounds = dateBounds(baseRows.map(r => r.effective_date).filter(Boolean))
+  const q = query.trim().toLowerCase()
+  const filtered = baseRows.filter(item =>
+    (!q || [item.ecr_number, item.title, item.old_part_number, item.new_part_number].some(v => v.toLowerCase().includes(q)))
+    && (!priority || item.priority === priority)
+    && (!start || !item.effective_date || item.effective_date >= start)
+    && (!end || !item.effective_date || item.effective_date <= end)
+  )
+  const hasActiveFilters = Boolean(q || priority || start || end)
+  const showFilters = baseRows.length > 0 || hasActiveFilters
+
+  const reportSummaryText = (item: EcrRow) => {
+    const summary = item.report?.impact_summary
+    if (!summary) return '—'
+    if (typeof summary === 'string') return summary
+    return summary.summary || summary.recommendation || JSON.stringify(summary)
+  }
+
+  const decisionText = (item: EcrRow) => {
+    const decision = item.report?.planner_decision
+    if (!decision) return human(item.status)
+    const label = String(decision.decision || decision.status || item.status || 'Recorded').replace(/_/g, ' ')
+    return decision.reason ? `${label} — ${decision.reason}` : label
+  }
+
+  const columns: Column<EcrRow>[] = [
+    { id: 'id', label: 'ECR ID', value: x => x.ecr_number, render: x => <Link className={linkStyle} to={`/ecr/${x.id}`}>{x.ecr_number}</Link> },
+    { id: 'title', label: 'Change title', value: x => x.title, render: x => <Link className={'block min-w-44 ' + linkStyle} to={`/ecr/${x.id}`}>{x.title}</Link> },
+    { id: 'old', label: 'Old part', value: x => x.old_part_number },
+    { id: 'new', label: 'New part', value: x => x.new_part_number },
+    { id: 'priority', label: 'Priority', value: x => x.priority, render: x => <Badge value={x.priority} /> },
+    { id: 'effective', label: 'Proposed effectivity', value: x => x.effective_date, render: x => x.effective_date ? date(x.effective_date) : '—' },
+  ]
+
+  if (stage === 'decisions') {
+    columns.push(
+      { id: 'decision', label: 'Decision', fixed: true, value: decisionText, render: x => <Badge value={decisionText(x)} /> },
+      { id: 'summary', label: 'Result summary report', value: reportSummaryText, render: x => (
+        <div className="max-w-xs text-xs text-slate-700">
+          <div>{reportSummaryText(x)}</div>
+          {x.report?.planner_decision?.conditions && (
+            <div className="mt-1 text-slate-500">
+              <span className="font-semibold">Conditions: </span>
+              {Array.isArray(x.report.planner_decision.conditions)
+                ? x.report.planner_decision.conditions.join('; ')
+                : String(x.report.planner_decision.conditions)}
+            </div>
+          )}
+        </div>
+      ) },
+    )
+  }
+
+  columns.push({
+    id: 'action', label: 'Next step', fixed: true, value: x => `/ecr/${x.id}`, render: x => {
+      if (stage === 'decisions' && norm(x.status) === 'returned') {
+        return <Link className={linkStyle + ' whitespace-nowrap'} to="/change-control">Fix and resubmit →</Link>
+      }
+      if (stage === 'draft') {
+        return <Link className={linkStyle + ' whitespace-nowrap'} to="/my-ecrs">Manage draft →</Link>
+      }
+      return <Link className={linkStyle + ' whitespace-nowrap'} to={`/ecr/${x.id}`}>View ECR →</Link>
+    },
+  })
+
+  return (
+    <div className="space-y-4">
+      <nav aria-label="ECM stages" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {ecmStages.map(item => {
+          const active = item.key === stage
+          const count = rows.filter(r => item.match(norm(r.status))).length
+          return (
+            <button key={item.key} type="button" onClick={() => setStage(item.key)} aria-pressed={active}
+              className={'rounded-lg border px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-brand-500 ' +
+                (active ? 'border-brand-900 bg-brand-900 text-white' : 'border-slate-200 bg-white text-slate-800 hover:border-brand-500')}>
+              <span className="block text-sm">{item.label}</span>
+              <strong className="text-xl tabular-nums">{number(count)}</strong>
+            </button>
+          )
+        })}
+      </nav>
+      <Panel>
+        {showFilters && (
+          <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Field label="Search ECRs">
+              <input className={input} value={query} onChange={e => setQuery(e.target.value)} placeholder="ID, title, or part number" />
+            </Field>
+            <Field label="Priority">
+              <select className={input} value={priority} onChange={e => setPriority(e.target.value)}>
+                <option value="">All priorities</option>
+                {[...new Set(baseRows.map(item => item.priority))].sort().map(value => (
+                  <option key={value} value={value}>{human(value)}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Effective from">
+              <input className={input} type="date" value={start || bounds.first} onChange={e => setStart(e.target.value)} />
+            </Field>
+            <Field label="Effective to">
+              <input className={input} type="date" min={start || undefined} value={end || bounds.last} onChange={e => setEnd(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="font-semibold">{filtered.length} {filtered.length === 1 ? 'request' : 'requests'}{hasActiveFilters ? ' matching filters' : ''}</h2>
+          {hasActiveFilters && (
+            <button type="button" className={linkStyle} onClick={() => { setQuery(''); setPriority(''); setStart(''); setEnd('') }}>Clear all filters</button>
+          )}
+        </div>
+        <Table
+          rows={filtered}
+          columns={columns}
+          getKey={item => item.id}
+          exportName={filtered.length ? `ecm-${stage}.csv` : undefined}
+          settings={filtered.length > 0}
+          empty={
+            <figure className="space-y-4 text-center">
+              <img src={noEcrQueueImage} alt="" className="mx-auto h-auto w-full max-w-lg" />
+              <figcaption className="text-sm text-slate-600">
+                {hasActiveFilters ? 'No requests match your filters. Clear the filters or try another part number.' : `No ${activeStage.label.toLowerCase()} records.`}
+              </figcaption>
+            </figure>
+          }
+        />
+      </Panel>
+    </div>
+  )
+}
 
 export const workspaces: Record<WorkspaceRole, Workspace> = {
   change_manager: {
     title: 'Dashboard',
-    links: [
-      { to: '/change-control', label: 'New ECR', icon: 'plus' },
-      { to: '/my-ecrs', label: 'My ECRs', icon: 'file' },
-      { to: '/feedback-decisions', label: 'Feedback & Decisions', icon: 'feedback' },
-    ],
-    async load(signal) {
-      const ecrs = await api.get<any[]>('/ecrs', signal)
-      const norm = (s: string) => (s || '').toLowerCase()
-      const bucket = (label: string, match: (s: string) => boolean): Metric => {
-        const items = ecrs.filter(ecr => match(norm(ecr.status)))
-        return { label, value: items.length, items: items.map((ecr: any) => ({ id: ecr.id, title: ecrLabel(ecr), meta: ecr.status, to: `/ecr/${ecr.id}` })) }
-      }
-      return [
-        bucket('Draft', s => s === 'draft'),
-        bucket('With resource', s => ['submitted', 'with resource', 'with_resource'].includes(s)),
-        bucket('With planner', s => ['under_review', 'with planner', 'with_planner', 'held'].includes(s)),
-      ]
-    },
+    links: [],
+    async load() { return [] },
   },
   planner: {
     title: 'Planner Workspace',
@@ -80,6 +270,8 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
 }
 
 export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
+  if (role === 'change_manager') return <ChangeManagerDashboard />
+
   const workspace = workspaces[role]
   const [metrics, setMetrics] = useState<Metric[] | null>(null)
   const [selected, setSelected] = useState<Metric | null>(null)
@@ -109,7 +301,6 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
   return (
     <section className="space-y-4" aria-labelledby="workspace-title">
       <h2 id="workspace-title" className="text-lg font-semibold">{workspace.title}</h2>
-      {role === 'change_manager' && links}
       {role === 'planner' && <RoleHandoff engineering={false} />}
       {unavailable && <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>}
       {metrics === null && !unavailable && <Loading label="Loading workspace figures" />}
@@ -151,7 +342,7 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
               </ul>}
         </div>
       )}
-      {role !== 'change_manager' && links}
+      {links}
     </section>
   )
 }

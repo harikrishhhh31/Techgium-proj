@@ -58,3 +58,4 @@ frontend/tsconfig.tsbuildinfo
 frontend/package-lock.json
 
 *.lock
+*.pdf

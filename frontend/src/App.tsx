@@ -159,10 +159,12 @@ function MainApp() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <header className="sticky top-0 z-10 shrink-0 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
-          <nav aria-label="Breadcrumb" className={`flex flex-wrap items-center gap-1 text-slate-500 ${workspaceTypography.breadcrumb}`}>
-            <Link to="/" className="hover:text-brand-700">{rootLabel}</Link>
-            {pageTitle !== rootLabel && <><Icon name="chevron" className="h-3 w-3" /><span>{pageTitle}</span></>}
-          </nav>
+          {pageTitle !== rootLabel && (
+            <nav aria-label="Breadcrumb" className={`flex flex-wrap items-center gap-1 text-slate-500 ${workspaceTypography.breadcrumb}`}>
+              <Link to="/" className="hover:text-brand-700">{rootLabel}</Link>
+              <Icon name="chevron" className="h-3 w-3" /><span>{pageTitle}</span>
+            </nav>
+          )}
           <h1 className={`truncate ${workspaceTypography.title}`}>{pageTitle}</h1>
         </header>
         <main className="flex-1 p-4 lg:p-6">
