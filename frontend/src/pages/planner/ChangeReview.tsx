@@ -72,6 +72,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   const newPart = fields.new_part_number ?? `ID ${fields.new_part_id}`
   const report = data.resource_report
   const analysis = data.analysis
+  const recordedDecision = data.decisions.find(item => item.revision === ecr.revision)
   const scenarios = analysis?.scenarios ?? []
   const visibleScenarios = includeIneligible ? scenarios : scenarios.filter((scenario: any) => scenario.eligible)
   const supplierEvidence = data.supplier_evidence
@@ -140,7 +141,9 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
           ]} />
         </div>
         <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
-          {ecr.status === "submitted" && <button type="button" className={button} disabled={busy} onClick={startReview}>Mark under review</button>}
+          {(ecr.status === "submitted" || ecr.status === "held") && <button type="button" className={button} disabled={busy} onClick={startReview}>
+            {ecr.status === "held" ? "Resume review" : "Mark under review"}
+          </button>}
           <button type="button" className={primary} onClick={advance}>Next stage</button>
         </div>
       </Panel>}
@@ -218,6 +221,15 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     </Panel>}
 
     {stage === "Planner Decision" && <>
+    {recordedDecision && <Panel title="Recorded decision" action={<StatusBadge value={recordedDecision.decision} />}>
+      <DetailGrid pairs={[
+        ["Planner", recordedDecision.planner],
+        ["Recorded", fmtDateTime(recordedDecision.created_at)],
+        ["Reason", <span className="whitespace-pre-wrap">{recordedDecision.reason}</span>],
+        ["Conditions", recordedDecision.conditions.length ? <ul className="list-disc pl-4">{recordedDecision.conditions.map((condition, index) =>
+          <li key={index}>{condition}</li>)}</ul> : "None"],
+      ]} />
+    </Panel>}
     <Panel title="Similar past decisions" subtitle="Relevant precedents from recorded decisions, with the stored outcome label">
       {data.precedents.length === 0 ? <p className="text-sm text-slate-500">No similar past ECR decisions found.</p> :
         <div className="space-y-3">
@@ -246,7 +258,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
         : <p className="text-sm text-slate-500">No analysis available for a brief.</p>}
     </Panel>
 
-    <Panel title="Record decision" subtitle="Approve, approve with conditions, hold, return with feedback, or reject. A reason is required.">
+    {(ecr.status === "submitted" || ecr.status === "under_review") && <Panel title="Record decision" subtitle="A reason is required.">
       <div className="grid gap-4 lg:grid-cols-2 text-sm">
         <div className="space-y-3">
           <label className="block">Action
@@ -254,7 +266,6 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
               <option value="approve">Approve</option>
               <option value="approve_with_conditions">Approve with conditions</option>
               <option value="hold">Hold</option>
-              <option value="return">Return with feedback to Change Management</option>
               <option value="reject">Reject</option>
             </select>
           </label>
@@ -277,13 +288,12 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             </div>)}
             <button type="button" className="rounded border px-3 py-1.5 text-sm hover:bg-slate-50" onClick={() => setConditions([...conditions, ""])}>Add condition</button>
           </div>}
-          {decision === "return" && <p className="text-slate-600">The reason will be sent back to Change Management as requester feedback.</p>}
           <button type="button" disabled={busy || !canDecide} className={primary} onClick={submit}>
             {busy ? "Recording…" : "Record decision"}
           </button>
         </div>
       </div>
-    </Panel>
+    </Panel>}
     </>}
     {stage !== "Overview" && nextStage && <div className="flex justify-end">
       <button type="button" className={primary} onClick={advance}>Next stage</button>

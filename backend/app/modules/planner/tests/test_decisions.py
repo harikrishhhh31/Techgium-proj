@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -60,6 +61,22 @@ def test_decision_types_and_conditions(store, decision, scenario, conditions, st
     assert store.changes == [(7, status, "Reason from review")]
     assert store.published == [result]
     assert store.api.list_decisions(db=store.db)[0]["analysis_run_id"] == RUN["run_id"]
+
+
+def test_inbox_includes_completed_reviews_and_excludes_resource_returns(store, monkeypatch):
+    statuses = ["submitted", "under_review", "held", "approved", "approved_with_conditions", "rejected", "returned", "returned"]
+    rows = [{"id": index, "revision": 2, "requester": "Engineering", "status": status}
+            for index, status in enumerate(statuses, start=1)]
+    monkeypatch.setattr(store.api.change_api, "list_ecrs", lambda **kwargs: rows)
+    monkeypatch.setattr(store.api.change_api, "get_revision", lambda *args, **kwargs: {
+        "fields": {"title": "Replace part", "proposed_effective_date": "2027-01-01"},
+    })
+    store.db.add_all([store.api.Decision(ecr_id=ecr_id, revision=revision, decision="return", reason="Clarify",
+                                       planner=PLANNER["sub"], created_at=datetime.now(timezone.utc))
+                      for ecr_id, revision in [(7, 2), (8, 1)]])
+    store.db.commit()
+
+    assert [item["ecr_id"] for item in store.api.inbox(store.db)] == list(range(1, 8))
 
 
 @pytest.mark.parametrize("decision", ["approve", "approve_with_conditions", "hold", "return", "reject"])

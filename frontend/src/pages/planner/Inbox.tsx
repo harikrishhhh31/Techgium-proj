@@ -22,15 +22,15 @@ export function StatusBadge({ value }: { value: string }) {
   const cls = /approved|completed/.test(k) ? "bg-green-100 text-green-800" : /reject|failed|critical/.test(k) ? "bg-red-100 text-red-800"
     : /hold|return|pending|draft|medium/.test(k) ? "bg-amber-100 text-amber-800" : /review|submitted|progress/.test(k) ? "bg-blue-100 text-blue-800"
     : "bg-slate-100 text-slate-700"
-  return <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${cls}`}>{statusText(value)}</span>
+  return <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${cls}`}>{label(value)}</span>
 }
 
 const stages = {
-  all: "All ECRs", submitted: "Pending Review", under_review: "In Review", held: "Review completed",
+  all: "All ECRs", submitted: "Pending Review", under_review: "In Review", held: "On Hold", completed: "Review Completed",
 } as const
 
-// "held" means the planner already recorded a decision, so the inbox labels it for what happened.
-const statusText = (value: string) => (value || "").toLowerCase() === "held" ? "Review completed" : label(value)
+const completedStatuses = new Set(["approved", "approved_with_conditions", "returned", "rejected"])
+const queueStage = (item: PlannerInboxItem) => completedStatuses.has(item.status) ? "completed" : item.status
 
 export default function Inbox({ onOpen, query, clearQuery, refreshKey }: {
   onOpen: (ecrId: number) => void; query: string; clearQuery: () => void; refreshKey: number
@@ -69,20 +69,20 @@ export default function Inbox({ onOpen, query, clearQuery, refreshKey }: {
 
   const search = query.trim().toLowerCase()
   const hasFilters = Boolean(search || severity || from || to)
-  const stageItems = stage === "all" ? items : items.filter(item => item.status === stage)
+  const stageItems = stage === "all" ? items : items.filter(item => queueStage(item) === stage)
   const rows = stageItems.filter(item =>
     (!search || `ECR-${item.ecr_id} ${item.title} ${item.owner} ${item.status}`.toLowerCase().includes(search))
     && (!severity || highestSeverity(item.active_conflicts) === (severityRank[severity] ?? 0))
     && (!from || item.effective_date >= from)
     && (!to || item.effective_date <= to))
   return <div className="space-y-4">
-    <nav aria-label="Queue stages" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+    <nav aria-label="Queue stages" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
       {(Object.keys(stages) as (keyof typeof stages)[]).map(key => <button key={key} type="button"
         aria-pressed={stage === key} onClick={() => setStage(key)}
         className={`rounded-lg border px-4 py-3 text-left focus-visible:ring-2 focus-visible:ring-brand-500 ${stage === key
           ? "border-brand-900 bg-brand-900 text-white" : "border-slate-200 bg-white text-slate-800 hover:border-brand-500"}`}>
         <span className="block">{stages[key]}</span>
-        <strong className="text-xl tabular-nums">{number(key === "all" ? items.length : items.filter(item => item.status === key).length)}</strong>
+        <strong className="text-xl tabular-nums">{number(key === "all" ? items.length : items.filter(item => queueStage(item) === key).length)}</strong>
       </button>)}
     </nav>
     {error && <ErrorBox text={error} retry={() => setRetry(value => value + 1)} />}
@@ -104,13 +104,14 @@ export default function Inbox({ onOpen, query, clearQuery, refreshKey }: {
             {hasFilters && <button type="button" className={linkStyle} onClick={() => { clearQuery(); setSeverity(""); setFrom(""); setTo("") }}>Clear all filters</button>}
             {rows.length > 0 && <button type="button" className={button} onClick={() => downloadCsv("planner-ecr-queue.csv", [
               ["ECR ID", "Change title", "Requester", "Proposed effectivity", "Status", "Conflicts"],
-              ...rows.map(item => [item.ecr_id, item.title, item.owner, item.effective_date, statusText(item.status), item.active_conflicts.length]),
+              ...rows.map(item => [item.ecr_id, item.title, item.owner, item.effective_date, label(item.status), item.active_conflicts.length]),
             ])}>Export CSV</button>}
           </div>
         </div>
       </Panel>}
       {rows.length ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {rows.map(item => {
+          const reviewLabel = queueStage(item) === "completed" ? "View review" : "Open for review"
           const highest = highestSeverity(item.active_conflicts)
           const top = item.active_conflicts.find(conflict => severityRank[conflict.severity] === highest) ?? item.active_conflicts[0]
           return <article key={item.ecr_id} aria-labelledby={`planner-ecr-${item.ecr_id}`}
@@ -130,8 +131,8 @@ export default function Inbox({ onOpen, query, clearQuery, refreshKey }: {
               {top && <p className="break-words text-xs text-slate-600">{top.message}</p>}
             </div>
             <div className="flex justify-end border-t border-slate-200 pt-3">
-              <button type="button" className={primary} aria-label={`Open for review: ECR-${item.ecr_id}`}
-                onClick={() => onOpen(item.ecr_id)}>Open for review <Icon name="chevron" /></button>
+              <button type="button" className={primary} aria-label={`${reviewLabel}: ECR-${item.ecr_id}`}
+                onClick={() => onOpen(item.ecr_id)}>{reviewLabel} <Icon name="chevron" /></button>
             </div>
           </article>
         })}

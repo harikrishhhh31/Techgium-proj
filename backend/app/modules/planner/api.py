@@ -28,7 +28,6 @@ Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[dict, Depends(get_current_user)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
 SEVERITY = {"critical": 4, "high": 3, "medium": 2, "low": 1}
-INBOX = {"submitted", "under_review", "held"}
 
 
 class DecisionType(StrEnum):
@@ -47,6 +46,8 @@ TARGET_STATUS = {
     DecisionType.REJECT: change_api.Status.REJECTED,
 }
 APPROVALS = {DecisionType.APPROVE, DecisionType.APPROVE_WITH_CONDITIONS}
+COMPLETED_STATUSES = {status for decision, status in TARGET_STATUS.items() if decision != DecisionType.HOLD}
+INBOX = {change_api.Status.SUBMITTED, change_api.Status.UNDER_REVIEW, change_api.Status.HELD} | COMPLETED_STATUSES
 
 
 class DecisionInput(BaseModel):
@@ -287,11 +288,16 @@ def _comment_data(row: PlannerComment) -> dict:
     }
 
 
-@router.get("/inbox", summary="List submitted ECRs by conflict severity and effective date")
+@router.get("/inbox", summary="List Planner queue ECRs by conflict severity and effective date")
 def inbox(db: Db):
     items = []
     for ecr in change_api.list_ecrs(db=db):
         if ecr["status"] not in INBOX:
+            continue
+        if ecr["status"] == change_api.Status.RETURNED and db.scalar(select(Decision.id).where(
+            Decision.ecr_id == ecr["id"], Decision.revision == ecr["revision"],
+            Decision.decision == DecisionType.RETURN,
+        ).limit(1)) is None:
             continue
         revision = change_api.get_revision(ecr["id"], ecr["revision"], db=db)
         run = analysis_api.get_latest_run(ecr["id"], ecr["revision"], db=db)

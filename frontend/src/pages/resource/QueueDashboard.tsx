@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { datasets, uploadHistory } from '../../api/resource'
 import type { Dataset, Overview, WorkItem } from '../../api/resource'
+import { decisionLabel } from './History'
 import { Badge, Empty, Field, Icon, Panel, Table, date, dateBounds, ecrHref, human, input, linkStyle, number, resourcePath } from './ui'
 import type { Column } from './ui'
 
@@ -11,8 +12,13 @@ export const queueFilters = {
   'submitted-to-planner': 'Submitted to Planner', completed: 'Completed',
 } as const
 
+const currentDecision = (item: WorkItem) => item.review.decisions.find(decision => decision.revision === item.revision)
+
 export function queueStage(item: WorkItem): Exclude<keyof typeof queueFilters, 'all'> {
   if (['approved', 'approved_with_conditions', 'rejected'].includes(item.status)) return 'completed'
+  if (item.status === 'returned' && currentDecision(item)?.decision === 'return') {
+    return 'completed'
+  }
   if (item.report?.status === 'submitted') return 'submitted-to-planner'
   if (item.status === 'submitted' && !item.resource_review_started_at) return 'pending-review'
   return 'in-progress'
@@ -63,6 +69,10 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
     && (focus !== 'shortages' || hasShortage(item)))
   const hasActiveFilters = Boolean(query || priority || start || end || focus)
   const showFilters = baseRows.length > 0 || hasActiveFilters
+  const completedDecisionLabel = (item: WorkItem) => {
+    const decision = currentDecision(item)
+    return decision ? decisionLabel(decision) : human(item.status)
+  }
   const columns: Column<WorkItem>[] = [
     { id: 'id', label: 'ECR ID', value: x => x.id, render: x => <Link className={linkStyle} to={ecrHref(x.id)}>ECR-{x.id}</Link> },
     { id: 'title', label: 'Change title', value: x => x.title, render: x => <Link className={'block min-w-44 ' + linkStyle} to={ecrHref(x.id)}>{x.title}</Link> },
@@ -81,6 +91,10 @@ export function Queue({ overview, filter, jobs }: { overview: Overview; filter: 
       return <Link className={linkStyle + ' whitespace-nowrap'} aria-label={label + ' for ECR-' + x.id} to={ecrHref(x.id)}>{label} →</Link>
     } },
   ]
+  if (filter === 'completed') columns.splice(columns.length - 1, 0, {
+    id: 'decision', label: 'Decision', fixed: true, value: completedDecisionLabel,
+    render: item => <Badge value={completedDecisionLabel(item)} />,
+  })
   const field = (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setParams(updateParams(params, name, event.target.value), { replace: true })
   return <div className="space-y-4">

@@ -116,7 +116,6 @@ export function DecisionView({ item, subject, selected }: { item: WorkItem; subj
       <Badge value={decisionLabel(value)} /> <span>Revision {value.revision} · {date(value.created_at, true)} · {value.planner}</span>
     </li>)}</ul></Panel>
     {decision.conditions.length > 0 && <Panel title="Follow-up notes">
-      <p className="mb-3 text-sm text-slate-600">Local preview only. Planner has no endpoint for follow-up responses, so these notes stay in this browser.</p>
       <textarea aria-label="Follow-up notes" rows={3} className={input} value={notes}
         onChange={event => { setNotes(event.target.value); setSaved(false) }} />
       <button className={button} onClick={() => { localStorage.setItem(key, notes); setSaved(true) }}>Save local notes</button>
