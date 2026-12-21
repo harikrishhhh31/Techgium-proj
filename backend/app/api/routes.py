@@ -192,6 +192,7 @@ def submit_ecr(ecr_id: int, db: Session = Depends(get_db)):
         change_payload = {
             "title": ecr.title,
             "reason": ecr.reason or ecr.description or ecr.title,
+            "description": ecr.description,
             "change_type": "Part Replacement",
             "old_part_id": ecr.old_part_id,
             "new_part_id": ecr.new_part_id,
@@ -251,6 +252,7 @@ def update_ecr(ecr_id: int, payload: ECRUpdate, db: Session = Depends(get_db)):
             change_payload = {
                 "title": payload.title,
                 "reason": payload.reason or payload.description or payload.title,
+                "description": payload.description,
                 "change_type": "Part Replacement",
                 "old_part_id": old_part.id,
                 "new_part_id": new_part.id,
@@ -367,6 +369,7 @@ def create_ecr(payload: ECRCreate, db: Session = Depends(get_db)):
             change_payload = {
                 "title": payload.title,
                 "reason": payload.reason or payload.description or payload.title,
+                "description": payload.description,
                 "change_type": "Part Replacement",
                 "old_part_id": old_part.id,
                 "new_part_id": new_part.id,

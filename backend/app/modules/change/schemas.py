@@ -32,6 +32,7 @@ class ECRFields(BaseModel):
     proposed_effective_date: date
     requester: ShortText
     priority: ShortText
+    description: LongText | None = None
     customer_or_market_basis: LongText | None = None
     expected_benefit: LongText | None = None
     affected_products: list[ShortText] = Field(default_factory=list, max_length=100)

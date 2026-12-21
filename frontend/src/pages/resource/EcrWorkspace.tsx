@@ -302,6 +302,7 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
           <DetailGrid columns="sm:grid-cols-2" pairs={[
             ['Reason for change', item.reason], ['Change type', item.change_type],
           ]} />
+          <DetailGrid columns="" pairs={[[ 'Description', item.description || 'No description provided.' ]]} />
           <DetailGrid columns="md:grid-cols-3" pairs={[
             ['ECM priority', <Badge value={item.priority} />],
             ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],

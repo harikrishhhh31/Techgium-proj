@@ -2,34 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { ExtractionPanel, mergeExtractedFields } from './ecrExtraction'
 
-function ECRTracker({ status }: { status: string }) {
-  const s = (status || '').toLowerCase()
-  const isResult = ['approved', 'approved_with_conditions', 'returned', 'rejected'].includes(s)
-  const isAnalysing = isResult || ['under_review', 'held', 'analyzing', 'analysing'].includes(s)
-  const isSent = isAnalysing || ['submitted', 'sent'].includes(s)
-
-  const stepClass = (active: boolean) =>
-    active ? 'bg-brand-600 text-white' : 'bg-slate-200 text-slate-500'
-  const lineClass = (active: boolean) =>
-    active ? 'bg-brand-600' : 'bg-slate-200'
-
-  return (
-    <div className="flex items-center gap-1 text-[11px] font-medium">
-      <span className={`px-2 py-0.5 rounded-full ${stepClass(isSent)}`}>SENT</span>
-      <span className={`h-0.5 w-4 ${lineClass(isAnalysing)}`} />
-      <span className={`px-2 py-0.5 rounded-full ${stepClass(isAnalysing)}`}>ANALYSING</span>
-      <span className={`h-0.5 w-4 ${lineClass(isResult)}`} />
-      <span className={`px-2 py-0.5 rounded-full ${stepClass(isResult)}`}>RESULT</span>
-    </div>
-  )
-}
-
 const emptyForm = { title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', priority: '', risk_notes: '', requested_by: 'Change Control' }
 
 export default function ChangeControl() {
-  const [ecrs, setEcrs] = useState<any[]>([])
   const [parts, setParts] = useState<any[]>([])
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [form, setForm] = useState(() => ({ ...emptyForm }))
@@ -41,10 +17,8 @@ export default function ChangeControl() {
 
   const load = async () => {
     try {
-      setLoading(true)
-      const [e, p] = await Promise.all([api.get<any[]>('/ecrs'), api.get<any[]>('/parts')])
-      setEcrs(e); setParts(p)
-    } catch (e: any) { setError(e.message) } finally { setLoading(false) }
+      setParts(await api.get<any[]>('/parts'))
+    } catch (e: any) { setError(e.message) }
   }
   useEffect(() => { load() }, [])
 
@@ -60,7 +34,9 @@ export default function ChangeControl() {
 
   const saveEcr = async (status: 'draft' | 'submitted') => {
     setError(null); setMsg(null)
-    const empty = Object.entries(form).filter(([, value]) => !value.trim()).map(([key]) => key)
+    // drafts may be saved incomplete; only submitted ECRs need every field
+    const optional = status === 'draft' ? ['old_part_number', 'new_part_number', 'priority', 'risk_notes'] : []
+    const empty = Object.entries(form).filter(([key, value]) => !optional.includes(key) && !value.trim()).map(([key]) => key)
     if (empty.length) { setError(`Fill every field before saving the ECR: ${empty.join(', ')}.`); return }
     if (!justification) { setError('Attach the PDF before saving the ECR.'); return }
     try {
@@ -175,32 +151,6 @@ export default function ChangeControl() {
             </div>
           </form>
         </div>
-      </div>
-
-      <div className="bg-white border rounded-lg p-4">
-        <h3 className="font-semibold mb-3">ECRs</h3>
-        {loading ? <div className="text-slate-500">Loading...</div> : (
-          <div className="overflow-auto">
-            <table className="min-w-full text-sm">
-              <thead><tr className="text-left text-slate-500 border-b">
-                <th className="py-2 pr-3">ECR</th><th className="py-2 pr-3">Title</th><th className="py-2 pr-3">Old</th><th className="py-2 pr-3">New</th><th className="py-2 pr-3">Effective</th><th className="py-2 pr-3">Tracker</th>
-              </tr></thead>
-              <tbody>
-                {ecrs.filter(e => (e.status || '').toLowerCase() !== 'draft').map(e => (
-                  <tr key={e.id} className="border-b last:border-0">
-                    <td className="py-2 pr-3 font-medium">{e.ecr_number}</td>
-                    <td className="py-2 pr-3">{e.title}</td>
-                    <td className="py-2 pr-3">{e.old_part_number || '-'}</td>
-                    <td className="py-2 pr-3">{e.new_part_number || '-'}</td>
-                    <td className="py-2 pr-3">{e.effective_date || '-'}</td>
-                    <td className="py-2 pr-3"><ECRTracker status={e.status} /></td>
-                  </tr>
-                ))}
-                {ecrs.filter(e => (e.status || '').toLowerCase() !== 'draft').length === 0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No ECRs yet.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
     </div>
   )

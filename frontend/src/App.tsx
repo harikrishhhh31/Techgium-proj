@@ -103,7 +103,6 @@ function MainApp() {
         { to: '/change-control', label: 'New ECR', icon: 'plus' },
         { to: '/my-ecrs', label: 'My ECRs', icon: 'file' },
         { to: '/feedback-decisions', label: 'Feedback & Decisions', icon: 'feedback' },
-        { to: '/resource-planning/data', label: 'Data Management', icon: 'database' },
       ]
     : nav
 
@@ -136,12 +135,6 @@ function MainApp() {
         </div>
       </aside>
       <main className="flex-1 min-w-0">
-        <header className="bg-white border-b px-6 py-4">
-          <div>
-            <h1 className="text-xl font-semibold">Resilient Material & Sourcing Decisions</h1>
-            <p className="text-sm text-slate-500">Change Control - Material Planning - Resource Planning</p>
-          </div>
-        </header>
         <div className="p-6">
           <Routes>
             <Route path="/" element={workspace ? <WorkspaceDashboard role={workspace} /> : <Dashboard />} />
