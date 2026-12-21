@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../../api/client'
@@ -11,7 +11,10 @@ import { ActivityHistory, PlannerDecisions } from './History'
 import { Dashboard, Queue, queueFilters } from './QueueDashboard'
 import type { AnalysisJob } from './QueueDashboard'
 import { ReportList } from './Reports'
-import { Empty, ErrorBox, Icon, Loading, ecrHref, input, resourcePath } from './ui'
+import { Empty, ErrorBox, Icon, Loading, button, ecrHref, input, resourcePath } from './ui'
+
+const showDashboard = false
+const workspaceHome = showDashboard ? resourcePath : resourcePath + '/queue/all'
 
 const navigation = [
   { label: 'Dashboard', icon: 'dashboard', to: '' },
@@ -22,7 +25,7 @@ const navigation = [
   { label: 'Resource Reports', icon: 'report', children: [{ label: 'All Reports', to: '/reports/all' }, { label: 'Draft Reports', to: '/reports/draft' }, { label: 'Submitted Reports', to: '/reports/submitted' }] },
   { label: 'Planner Decisions', icon: 'decision', to: '/planner-decisions' },
   { label: 'Activity History', icon: 'history', to: '/activity-history' },
-]
+].filter(item => showDashboard || item.to !== '')
 
 const menuClasses = ({ isActive }: { isActive: boolean }) => `flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm
   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${isActive ? 'bg-white/15 font-medium text-white' : 'text-blue-100 hover:bg-white/10'}`
@@ -48,7 +51,7 @@ function Search({ overview }: { overview: Overview | null }) {
     navigate(results[0]?.to ?? `${resourcePath}${fallback}?q=${encodeURIComponent(query.trim())}`)
     setOpen(false); setQuery('')
   }
-  return <form role="search" onSubmit={submit} className="relative w-full sm:max-w-72 lg:max-w-96"
+  return <form role="search" onSubmit={submit} className="relative w-full min-w-0 sm:max-w-72 lg:max-w-96"
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
     onKeyDown={event => { if (event.key === 'Escape') setOpen(false) }}>
     <label className="sr-only" htmlFor="resource-global-search">Search ECRs, parts, or purchase orders</label>
@@ -88,7 +91,7 @@ function QueueRoute({ overview, jobs }: { overview: Overview; jobs: Record<numbe
 function DatasetRoute({ overview, refresh }: { overview: Overview; refresh: () => void }) {
   const { kind = '' } = useParams()
   return Object.prototype.hasOwnProperty.call(datasets, kind)
-    ? <DatasetPage key={kind} kind={kind as Dataset} overview={overview} refresh={refresh} />
+    ? <DatasetPage key={kind} kind={kind as Dataset} demo={overview.demo} refresh={refresh} />
     : <Navigate to={resourcePath + '/data/bom'} replace />
 }
 function ConstraintRoute({ overview, refresh }: { overview: Overview; refresh: () => void }) {
@@ -108,19 +111,27 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({})
   const [overview, setOverview] = useState<Overview | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(true)
   const [failure, setFailure] = useState('')
   const [jobs, setJobs] = useState<Record<number, AnalysisJob>>({})
   const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
+  const workspaceScroll = useRef<HTMLDivElement>(null)
   const header = useNavigationTitle(location.pathname)
   const refresh = () => setRefreshKey(value => value + 1)
   useEffect(() => {
+    if (location.pathname.startsWith(resourcePath + '/ecrs/')) workspaceScroll.current?.scrollTo(0, 0)
+  }, [location.pathname])
+  useEffect(() => {
     const controller = new AbortController()
     setFailure('')
+    setRefreshing(true)
     resource.overview(controller.signal).then(value => {
       if (!controller.signal.aborted) setOverview(value)
     }, error => {
       if (!controller.signal.aborted) setFailure(errorMessage(error))
+    }).finally(() => {
+      if (!controller.signal.aborted) setRefreshing(false)
     })
     return () => controller.abort()
   }, [refreshKey])
@@ -131,6 +142,14 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
       reports: [report, ...previous.reports.filter(row => row.ecr_id !== report.ecr_id || row.revision !== report.revision)],
       items: previous.items.map(item => item.id === report.ecr_id && item.revision === report.revision ? { ...item, report } : item),
     } : null)
+    refresh()
+  }
+  function rememberReviewStart(id: number, revision: number, startedAt: string) {
+    setOverview(previous => previous && {
+      ...previous,
+      items: previous.items.map(item => item.id === id && item.revision === revision
+        ? { ...item, resource_review_started_at: startedAt } : item),
+    })
     refresh()
   }
   function setJob(id: number, job?: AnalysisJob) {
@@ -185,18 +204,23 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
           onClick={() => void logout()}><Icon name="logout" />{!collapsed && (signingOut ? 'Signing out…' : 'Logout')}</button>
       </div>
     </aside>
-    <div className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={workspaceScroll} className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
-              <Link to={resourcePath} className="hover:text-brand-700">Resource Planning</Link>
+              <Link to={workspaceHome} className="hover:text-brand-700">Resource Planning</Link>
               {header.group && <><Icon name="chevron" className="h-3 w-3" /><Link to={resourcePath + header.trail} className="hover:text-brand-700">{header.group}</Link></>}
             </nav>
             <h1 className="truncate text-xl font-semibold">{header.title}</h1>
           </div>
         </div>
-        <Search overview={overview} />
+        <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-2 sm:w-96 lg:w-[30rem]">
+          <button type="button" className={`${button} shrink-0`} onClick={refresh} disabled={refreshing} aria-busy={refreshing}>
+            {refreshing ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <Search overview={overview} />
+        </div>
       </header>
       <main id="resource-content" className="flex-1 p-4 lg:p-6">
         <div className="space-y-4">
@@ -206,7 +230,7 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
             Preview data. The Resource workspace API is unavailable. Changes are disabled.
           </div>}
           {overview && <Routes>
-            <Route index element={<Dashboard overview={overview} />} />
+            <Route index element={showDashboard ? <Dashboard overview={overview} /> : <Navigate to={workspaceHome} replace />} />
             <Route path="queue/:filter" element={<QueueRoute overview={overview} jobs={jobs} />} />
             <Route path="data/:kind" element={<DatasetRoute overview={overview} refresh={refresh} />} />
             <Route path="constraints/:kind" element={<ConstraintRoute overview={overview} refresh={refresh} />} />
@@ -215,9 +239,9 @@ export default function ResourceWorkspace({ subject }: { subject: string }) {
             <Route path="planner-decisions" element={<PlannerDecisions overview={overview} />} />
             <Route path="activity-history" element={<ActivityHistory activities={overview.activities} />} />
             <Route path="ecrs/:id/:tab" element={<EcrWorkspace overview={overview} subject={subject} jobs={jobs}
-              setJob={setJob} refresh={refresh} onReport={rememberReport} />} />
+              setJob={setJob} refresh={refresh} onReport={rememberReport} onReviewStarted={rememberReviewStart} />} />
             <Route path="ecrs/:id" element={<Navigate to="overview" replace />} />
-            <Route path="*" element={<Empty action={<Link to={resourcePath} className="text-brand-700 underline">Return to Dashboard</Link>}>
+            <Route path="*" element={<Empty action={<Link to={workspaceHome} className="text-brand-700 underline">{showDashboard ? 'Return to Dashboard' : 'Return to ECR Queue'}</Link>}>
               This Resource Planning page is unavailable.</Empty>} />
           </Routes>}
         </div>

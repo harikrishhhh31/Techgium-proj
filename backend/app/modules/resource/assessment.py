@@ -90,8 +90,12 @@ def dated_balances(snapshot, parts, orders, run, effective):
     start = str(run["as_of"])
     end = (date.fromisoformat(start) + timedelta(weeks=run["horizon_weeks"])).isoformat()
     events = {start: [0, 0]}
+    demands = {start: [0, 0]}
+    supplies = {start: [0, 0]}
     if start <= str(effective) < end:
         events[str(effective)] = [0, 0]
+        demands[str(effective)] = [0, 0]
+        supplies[str(effective)] = [0, 0]
     opening, safety = [], []
     for i, part in enumerate(parts):
         number = part["part_number"]
@@ -102,14 +106,21 @@ def dated_balances(snapshot, parts, orders, run, effective):
             day = row["period_start"]
             if row["part_number"] == number and start <= day < end:
                 events.setdefault(day, [0, 0])[i] -= row["quantity"]
+                demands.setdefault(day, [0, 0])[i] += row["quantity"]
+                supplies.setdefault(day, [0, 0])
         for row in orders:
             day = row["due_date"]
             if row["part_number"] == number and row.get("status") == "open" and start <= day < end:
-                events.setdefault(day, [0, 0])[i] += row["quantity"] - row["received_quantity"]
+                incoming = row["quantity"] - row["received_quantity"]
+                events.setdefault(day, [0, 0])[i] += incoming
+                supplies.setdefault(day, [0, 0])[i] += incoming
+                demands.setdefault(day, [0, 0])
     result = []
     for day, change in sorted(events.items()):
         opening = [balance + delta for balance, delta in zip(opening, change)]
         result.append({"date": day, "old_balance": opening[0], "new_balance": opening[1],
+                       "old_demand": demands[day][0], "new_demand": demands[day][1],
+                       "old_supply": supplies[day][0], "new_supply": supplies[day][1],
                        "new_shortage": max(0, -opening[1]), "new_buffer_gap": max(0, safety[1] - max(0, opening[1]))})
     return result
 

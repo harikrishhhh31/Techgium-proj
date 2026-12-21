@@ -1,10 +1,11 @@
+import noDataImage from '../../assets/no-dataset-records-no-bg.png'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { datasets, errorMessage, issues, resource } from '../../api/resource'
-import type { Dataset, Issue, Overview, Row } from '../../api/resource'
+import type { Dataset, Issue, Row } from '../../api/resource'
 import { previewTemplates } from '../../api/resourcePreview'
-import { Badge, Dialog, Empty, ErrorBox, Field, Icon, Loading, Panel, Table, button, date, downloadCsv, human, input, linkStyle, number, primary, resourcePath } from './ui'
+import { Badge, Dialog, Empty, ErrorBox, Field, Icon, Loading, Panel, Table, button, date, dateBounds, downloadCsv, human, input, linkStyle, number, primary, resourcePath } from './ui'
 import type { Column } from './ui'
 
 const labels: Record<string, string> = {
@@ -69,6 +70,10 @@ function Upload({ kind, required, demo, close, done, onValidated }: { kind: Data
   const [sample, setSample] = useState<string[][]>([])
   const [validation, setValidation] = useState<{ row_count: number; preview: Row[] } | null>(null)
   const [failures, setFailures] = useState<Issue[]>([])
+  const issuesHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (failures.length) issuesHeading.current?.focus()
+  }, [failures])
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [success, setSuccess] = useState<number | null>(null)
@@ -118,7 +123,8 @@ function Upload({ kind, required, demo, close, done, onValidated }: { kind: Data
     } catch (error) {
       setValidation(null)
       const found = issues(error)
-      setFailures(found); setMessage(found.length ? 'Validation failed. Correct the listed rows and try again.' : errorMessage(error))
+      setFailures(found)
+      if (!found.length) setMessage(errorMessage(error))
       onValidated()
     } finally { setBusy(false) }
   }
@@ -143,6 +149,30 @@ function Upload({ kind, required, demo, close, done, onValidated }: { kind: Data
             }} />
         </label>
       </div>}
+      {message && <ErrorBox text={message} />}
+      {errors.length > 0 && <section aria-label="CSV corrections" className="space-y-3 rounded-md border border-red-200 bg-red-50 p-3">
+        <h3 ref={issuesHeading} tabIndex={-1} className="scroll-mt-20 font-semibold text-red-900">
+          Fix {number(errors.length)} {errors.length === 1 ? 'issue' : 'issues'} before importing
+        </h3>
+        <div className="flex flex-wrap gap-3">
+          {failures.some(issue => issue.code === 'unknown_supplier') &&
+            <Link className={linkStyle} to={resourcePath + '/data/supplier'} target="_blank" rel="noopener noreferrer">Open Suppliers in a new tab</Link>}
+          {failures.some(issue => issue.code === 'unknown_part') &&
+            <Link className={linkStyle} to={resourcePath + '/data/part-master'}>Open Part Master</Link>}
+        </div>
+        <Table rows={errors} getKey={issue => issue.index} settings={false} exportName={`${kind}-validation-errors.csv`}
+          columns={[
+            { id: 'row', label: 'CSV row', value: x => x.row, numeric: true },
+            { id: 'field', label: 'CSV column', value: x => x.field },
+            { id: 'value', label: 'Value in file', value: x => x.value,
+              render: x => x.value == null ? '—' : <span className="break-all">{String(x.value).trim() ? x.value : '(blank)'}</span> },
+            { id: 'message', label: 'What to fix', value: x => x.message },
+            { id: 'expected', label: 'Expected', value: x => {
+              const target = required.find(field => mapping[field] === x.field)
+              return x.expected ?? (target && ['build_date', 'due_date', 'order_date', 'period_start'].includes(target) ? 'YYYY-MM-DD' : undefined)
+            } },
+          ]} />
+      </section>}
       {sources.length > 0 && <fieldset disabled={busy || success !== null} className="space-y-3">
         <legend className="font-semibold">Map columns</legend>
         <p className="text-sm text-slate-600">Select the CSV column to use for each required field.</p>
@@ -176,18 +206,6 @@ function Upload({ kind, required, demo, close, done, onValidated }: { kind: Data
             </table>
           </div>}
       </section>}
-      {message && <ErrorBox text={message} />}
-      {failures.some(issue => issue.code === 'unknown_part') &&
-        <Link className={linkStyle} to={resourcePath + '/data/part-master'}>Open Part Master</Link>}
-      {failures.length > 0 && <Table rows={errors} getKey={issue => issue.index} settings={false} exportName={`${kind}-validation-errors.csv`}
-        columns={[
-          { id: 'row', label: 'Row', value: x => x.row, numeric: true }, { id: 'field', label: 'Column', value: x => x.field },
-          { id: 'value', label: 'Invalid value', value: x => x.value }, { id: 'message', label: 'Error', value: x => x.message },
-          { id: 'expected', label: 'Expected format', value: x => {
-            const target = required.find(field => mapping[field] === x.field)
-            return x.expected ?? (target && ['due_date', 'order_date', 'period_start'].includes(target) ? 'YYYY-MM-DD' : 'See template')
-          } },
-        ]} />}
       {validation && <div className="space-y-2"><h3 className="font-semibold">Validated import preview</h3>
         <Table rows={validation.preview.map((row, index) => ({ ...row, index }))} getKey={row => row.index}
           columns={rowColumns(required)} settings={false} />
@@ -221,7 +239,22 @@ function BomTree({ rows }: { rows: Row[] }) {
   </div> : <Empty>Upload BOM relationships to inspect the assembly hierarchy.</Empty>
 }
 
-export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset; overview: Overview; refresh: () => void }) {
+export function ReadOnlyDatasets() {
+  const { kind = '' } = useParams()
+  const navigate = useNavigate()
+  const path = resourcePath + '/data/'
+  if (!Object.prototype.hasOwnProperty.call(datasets, kind)) return <Navigate replace to={path + 'part-master'} />
+  return <section className="space-y-4">
+    <Panel title="Data Management" action={<span className="text-sm text-slate-600">Read only</span>}>
+      <Field label="Dataset"><select className={input} value={kind} onChange={event => navigate(path + event.target.value)}>
+        {Object.entries(datasets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></Field>
+    </Panel>
+    <DatasetPage key={kind} kind={kind as Dataset} />
+  </section>
+}
+
+export default function DatasetPage({ kind, demo = false, refresh }: { kind: Dataset; demo?: boolean; refresh?: () => void }) {
   const purpose: Record<Dataset, string> = {
     'part-master': 'Identifies the old and replacement parts across planning records.',
     bom: 'Identifies assemblies using a component and the quantity required per build.',
@@ -248,21 +281,22 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
   useEffect(() => {
     const controller = new AbortController()
     setFailure(''); setRows(null)
-    const template = overview.demo ? Promise.resolve(previewTemplates) : resource.templates(controller.signal)
-    Promise.all([resource.dataset(kind, overview.demo, controller.signal), template,
-      kind === 'supplier' ? resource.dataset('po', overview.demo, controller.signal) : Promise.resolve([]),
+    const template = demo ? Promise.resolve(previewTemplates) : resource.templates(controller.signal)
+    Promise.all([resource.dataset(kind, demo, controller.signal), template,
+      kind === 'supplier' ? resource.dataset('po', demo, controller.signal) : Promise.resolve([]),
     ]).then(([loaded, templates, po]) => {
       if (controller.signal.aborted) return
       setRows(loaded); setHeaders(templates[kind]); setOrders(po)
     }, error => { if (!controller.signal.aborted) setFailure(errorMessage(error)) })
     return () => controller.abort()
-  }, [kind, retry, overview.demo])
+  }, [kind, retry, demo])
   const setParam = (name: string, next: string) => {
     const updated = new URLSearchParams(params)
     if (next) updated.set(name, next); else updated.delete(name)
     setParams(updated, { replace: true })
   }
   const source = (rows ?? []).map(row => kind === 'inventory' ? { ...row, available: Number(row.on_hand) - Number(row.reserved) } : row)
+  const bounds = dateBounds(source.map(row => row.period_start ?? row.due_date ?? row.uploaded_at))
   const filtered = source.filter(row =>
     (!query || Object.values(row).some(item => String(item ?? '').toLowerCase().includes(query.toLowerCase())))
     && (!field || !value || String(row[field] ?? '').toLowerCase().includes(value.toLowerCase()))
@@ -278,14 +312,18 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
   return <div className="space-y-4">
     <details className="rounded-md bg-white p-3"><summary className="cursor-pointer font-medium" aria-label={`Why collect ${datasets[kind]} data?`}>{datasets[kind]} <span aria-hidden="true">ⓘ</span></summary><p className="mt-2">{purpose[kind]}</p></details>
     {/^[1-9]\d*$/.test(params.get('ecr') ?? '') && <Link className={linkStyle} to={`${resourcePath}/ecrs/${params.get('ecr')}/readiness`}>Return to ECR-{params.get('ecr')} readiness</Link>}
-    {failure ? <ErrorBox text={failure} retry={() => setRetry(value => value + 1)} /> : !rows ? <Loading label="Loading dataset" /> : <Panel title="Dataset records">
+    {failure ? <ErrorBox text={failure} retry={() => setRetry(value => value + 1)} /> : !rows ? <Loading label="Loading dataset" />
+      : !rows.length ? <Panel><figure className="space-y-4 py-8 text-center">
+        <img src={noDataImage} alt="" className="mx-auto max-h-96 w-auto max-w-full" />
+        <figcaption className="text-sm text-slate-600">No records have been imported into {datasets[kind]} yet.</figcaption>
+      </figure></Panel> : <Panel title="Dataset records">
       <div className="mb-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Field label="Search records"><input className={input} value={query} onChange={event => setParam('q', event.target.value)} placeholder="Part, order, location, or supplier" /></Field>
         <Field label="Filter column"><select className={input} value={field} onChange={event => setField(event.target.value)}><option value="">Any column</option>
           {(headers ?? []).map(key => <option key={key} value={key}>{labels[key] ?? human(key)}</option>)}</select></Field>
         <Field label="Column contains"><input className={input} disabled={!field} value={value} onChange={event => setValue(event.target.value)} /></Field>
-        {kind !== 'part-master' && <><Field label="From date"><input className={input} type="date" value={start} onChange={event => setStart(event.target.value)} /></Field>
-        <Field label="Through date"><input className={input} type="date" min={start || undefined} value={end} onChange={event => setEnd(event.target.value)} /></Field></>}
+        {kind !== 'part-master' && <><Field label="From date"><input className={input} type="date" value={start || bounds.first} onChange={event => setStart(event.target.value)} /></Field>
+        <Field label="Through date"><input className={input} type="date" min={start || undefined} value={end || bounds.last} onChange={event => setEnd(event.target.value)} /></Field></>}
       </div>
       {kind === 'po' ? <>
         <Table rows={poRows} columns={rowColumns(['po_number', 'part_number', 'supplier_code', 'order_date', 'status'])}
@@ -300,16 +338,16 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
         details={kind === 'supplier' ? row => {
           const materials = [...new Set(orders.filter(order => order.supplier_code === row.supplier_code).map(order => order.part_number))]
           return <p className="text-sm">Associated materials in purchase orders: {materials.length ? materials.join(', ') : 'None recorded.'}</p>
-        } : undefined} empty="No records found. Upload a CSV or adjust the filters." />}
+        } : undefined} empty={refresh ? 'No records found. Upload a CSV or adjust the filters.' : 'No records match these filters.'} />}
     </Panel>}
-    {kind === 'bom' && rows && <Panel title="Assembly hierarchy"><BomTree rows={filtered} /></Panel>}
+    {kind === 'bom' && rows && rows.length > 0 && <Panel title="Assembly hierarchy"><BomTree rows={filtered} /></Panel>}
     {kind === 'demand' && filtered.length > 0 && <Panel title="Demand by period">
       <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={Object.entries(demandByDate).sort().map(([period, quantity]) => ({ period, quantity }))}>
         <CartesianGrid vertical={false} stroke="#e2e8f0" /><XAxis dataKey="period" tick={{ fontSize: 11 }} /><YAxis /><Tooltip />
         <Bar dataKey="quantity" name="Demand" fill="#2f6fed" isAnimationActive={false} />
       </BarChart></ResponsiveContainer></div>
     </Panel>}
-    <div className="group fixed bottom-6 right-6 z-30 flex flex-col items-end gap-2">
+    {refresh && <div className="group fixed bottom-6 right-6 z-30 flex flex-col items-end gap-2">
       <div className="pointer-events-none flex translate-y-1 flex-col items-end gap-2 opacity-0 transition group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100">
         <button type="button" className={button + ' shadow-md'} disabled={!headers} title={!headers ? 'Waiting for the template endpoint' : undefined}
           onClick={() => headers && downloadCsv(`${kind}-template.csv`, [headers])}>Download CSV template</button>
@@ -321,8 +359,8 @@ export default function DatasetPage({ kind, overview, refresh }: { kind: Dataset
         className={primary + ' h-12 w-12 rounded-full p-0 shadow-lg'}>
         <Icon name="upload" className="h-5 w-5" />
       </button>
-    </div>
-    {upload && headers && <Upload key={kind} kind={kind} required={headers} demo={overview.demo} close={() => setParam('upload', '')}
+    </div>}
+    {refresh && upload && headers && <Upload key={kind} kind={kind} required={headers} demo={demo} close={() => setParam('upload', '')}
       done={() => {
         refresh()
         const ecr = params.get('ecr')

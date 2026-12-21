@@ -18,6 +18,10 @@ export function date(value?: string | null, time = false) {
   return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat(undefined, time
     ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }).format(parsed)
 }
+export function dateBounds(values: unknown[]) {
+  const dates = values.map(value => String(value ?? '').slice(0, 10)).filter(Boolean).sort()
+  return { first: dates[0] ?? '', last: dates[dates.length - 1] ?? '' }
+}
 
 const icons: Record<string, string> = {
   factory: 'M3 21V9l6 4V9l6 4V3h4l2 18H3M7 17h2m3 0h2m3 0h2', dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -30,6 +34,9 @@ const icons: Record<string, string> = {
   logout: 'M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4',
   menu: 'M3 5h18M3 12h18M3 19h18', search: 'M15 15l5 5m-3-9a6 6 0 1 1-12 0 6 6 0 0 1 12 0',
   chevron: 'm9 6 6 6-6 6', upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16',
+  plus: 'M12 5v14M5 12h14', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8',
+  feedback: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM9 10h6M9 14h3',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
 }
 export function Icon({ name, className = 'h-4 w-4' }: { name: string; className?: string }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}
@@ -123,6 +130,16 @@ export function Table<T>({ rows, columns, getKey, empty = 'No records match the 
   const [size, setSize] = useState(15)
   const [hidden, setHidden] = useState<string[]>(initiallyHidden)
   const [expanded, setExpanded] = useState<string | number | null>(null)
+  const columnsMenu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const menu = columnsMenu.current
+    if (!settings || !menu) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (menu.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick, true)
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick, true)
+  }, [settings])
   const column = columns.find(c => c.id === sort?.id)
   const sorted = column && sort ? [...rows].sort((a, b) => {
     const av = column.value(a)
@@ -136,8 +153,15 @@ export function Table<T>({ rows, columns, getKey, empty = 'No records match the 
   const current = Math.min(page, pages - 1)
   return <div className="min-w-0 space-y-3">
     {(settings || exportName) && <div className="flex flex-wrap justify-end gap-2">
-      {settings && <details className="relative">
-        <summary className={button}>Columns</summary>
+      {settings && <details ref={columnsMenu} className="relative" onKeyDown={event => {
+        const menu = event.currentTarget
+        if (event.key !== 'Escape' || !menu.open) return
+        event.preventDefault()
+        event.stopPropagation()
+        menu.open = false
+        menu.querySelector('summary')?.focus()
+      }}>
+        <summary className={button + ' cursor-pointer'}>Columns</summary>
         <div className="absolute right-0 z-20 mt-1 grid min-w-44 gap-1 rounded-md border bg-white p-2 shadow">
           {columns.filter(c => !c.fixed).map(c => <label key={c.id} className="flex items-center gap-2 px-1 py-1 text-sm">
             <input type="checkbox" checked={!hidden.includes(c.id)} onChange={() => setHidden(previous =>
@@ -196,8 +220,8 @@ export function EcrLink({ id, tab }: { id: number; tab?: string }) {
   return <Link className={linkStyle} to={ecrHref(id, tab)}>ECR-{id}</Link>
 }
 
-export function DetailGrid({ pairs }: { pairs: [string, ReactNode][] }) {
-  return <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+export function DetailGrid({ pairs, columns = 'sm:grid-cols-2 xl:grid-cols-3' }: { pairs: [string, ReactNode][]; columns?: string }) {
+  return <dl className={`grid gap-x-4 gap-y-3 ${columns}`}>
     {pairs.map(([key, value]) => <div key={key} className="min-w-0 break-words"><dt className="text-xs font-medium text-slate-500">{key}</dt>
       <dd className="mt-1 whitespace-pre-wrap text-sm">{value ?? '—'}</dd></div>)}
   </dl>

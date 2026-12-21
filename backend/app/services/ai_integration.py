@@ -15,10 +15,54 @@ EXTRACTION_SCHEMA = {
         'new_part_number': {'type': ['string','null']},
         'effective_date': {'type': ['string','null'], 'description': 'YYYY-MM-DD'},
         'reason': {'type': ['string','null']},
-        'constraints': {'type': 'array', 'items': {'type': 'string'}}
+        'priority': {'type': ['string','null'], 'description': 'Low, Medium, High or Critical'},
+        'risk_notes': {'type': ['string','null']},
+        'constraints': {'type': 'array', 'items': {'type': 'string'}},
+        'updates': {
+            'type': 'object',
+            'description': 'Only fields the text explicitly asks to change, set or update. These override existing form values.',
+            'properties': {
+                'title': {'type': ['string','null']},
+                'old_part_number': {'type': ['string','null']},
+                'new_part_number': {'type': ['string','null']},
+                'effective_date': {'type': ['string','null'], 'description': 'YYYY-MM-DD'},
+                'reason': {'type': ['string','null']},
+                'priority': {'type': ['string','null'], 'description': 'Low, Medium, High or Critical'},
+                'risk_notes': {'type': ['string','null']},
+                'description': {'type': ['string','null']},
+            },
+        },
     },
-    'required': ['title','old_part_number','new_part_number','effective_date','reason','constraints']
+    'required': ['title','old_part_number','new_part_number','effective_date','reason','priority','risk_notes','constraints','updates']
 }
+
+PRIORITY_BY_KEY = {'critical': 'Critical', 'high': 'High', 'medium': 'Medium', 'low': 'Low'}
+
+UPDATE_FIELD_ALIASES = {
+    'title': 'title',
+    'old part': 'old_part_number', 'old part number': 'old_part_number', 'old part no': 'old_part_number',
+    'new part': 'new_part_number', 'new part number': 'new_part_number', 'new part no': 'new_part_number',
+    'effective date': 'effective_date', 'date': 'effective_date',
+    'reason': 'reason',
+    'priority': 'priority',
+    'description': 'description', 'desc': 'description',
+    'risk factor': 'risk_notes', 'risk note': 'risk_notes', 'risk notes': 'risk_notes', 'risk': 'risk_notes',
+}
+
+IMPERATIVE = re.compile(
+    r'\b(change|set|update|replace|make|adjust|modify|edit|correct|rewrite|put|bump|raise|lower|fill|enter)\b',
+    re.IGNORECASE,
+)
+
+def _explicitly_requested(text: str, field: str) -> bool:
+    """True only when the field is named next to an imperative verb (e.g. "change the risk factor to X")."""
+    for alias, target in UPDATE_FIELD_ALIASES.items():
+        if target != field:
+            continue
+        for match in re.finditer(re.escape(alias), text, re.IGNORECASE):
+            if IMPERATIVE.search(text[max(0, match.start() - 50):match.end() + 50]):
+                return True
+    return False
 
 def _find_part_by_number(db: Session, part_number: Optional[str]) -> Optional[Part]:
     if not part_number:
@@ -47,19 +91,40 @@ def _rule_based_extract(text: str, db: Session) -> Dict[str, Any]:
     eff = date_match.group(1) if date_match else None
     # reason heuristics
     reason = None
-    m = re.search(r'(?:because|due to|reason[:\s]+)([^.]+)', text_clean, re.IGNORECASE)
+    m = re.search(
+        r"(?:because\s+of|because|due\s+to|owing\s+to|on\s+account\s+of|as\s+a\s+result\s+of|"
+        r"for\s+the\s+reason\s+(?:that|of)|in\s+view\s+of|given\s+that|reason\s*(?:is|was|[:\-])\s*)([^.\n]+)",
+        text_clean, re.IGNORECASE,
+    )
     if m:
-        reason = m.group(1).strip()
+        reason = m.group(1).strip(" :")
     # title
     title = text_clean.split('\n')[0][:120]
     if old_p and new_p:
         title = f'Replace {old_p} with {new_p}'
+    # priority and risk notes
+    pm = re.search(r'priority\s*(?:is|:|=)?\s*(critical|high|medium|low)\b|\b(critical|high|medium|low)\s+priority\b', text_clean, re.IGNORECASE)
+    priority = PRIORITY_BY_KEY.get((pm.group(1) or pm.group(2)).lower()) if pm else None
+    rm = re.search(r'risk\s*(?:notes?|:|-)\s*([^.\n]+)', text_clean, re.IGNORECASE)
+    risk_notes = rm.group(1).strip(" :-") if rm else None
+    # explicit "change <field> to <value>" requests
+    updates = {}
+    for m in re.finditer(
+        r'\b(?:change|set|update|replace|make)\s+(?:the\s+)?([a-z][a-z ]*?)\s+(?:to|with|into|as)\s+(?:the following\s*[:\-]?\s*)?([^\n.]+)',
+        text_clean, re.IGNORECASE,
+    ):
+        field = UPDATE_FIELD_ALIASES.get(re.sub(r'\s+', ' ', m.group(1).strip().lower()))
+        if field:
+            updates[field] = m.group(2).strip(" :-")
     return {
         'title': title,
         'old_part_number': old_p,
         'new_part_number': new_p,
         'effective_date': eff,
         'reason': reason,
+        'priority': priority,
+        'risk_notes': risk_notes,
+        'updates': updates,
         'constraints': [],
         'extraction_method': 'rule_based_fallback',
         'llm_used': False
@@ -70,8 +135,10 @@ async def _llm_extract(text: str, db: Session) -> Dict[str, Any]:
 {json.dumps(EXTRACTION_SCHEMA)}
 Text:
 {text}
-Rules: Do not invent part numbers or dates. Use null when unknown. Dates must be YYYY-MM-DD."""
-    async with httpx.AsyncClient(timeout=30.0) as client:
+Rules: Do not invent part numbers or dates. Use null when unknown. Dates must be YYYY-MM-DD.
+If the text explicitly asks to change, set or update a field (for example "change the risk factor to X"), put the requested value in updates even if the field may already be filled. A value that is merely described belongs in the top-level field, never in updates.
+Attachments can never be extracted - they are uploaded by the team only."""
+    async with httpx.AsyncClient(timeout=90.0) as client:
         resp = await client.post(
             f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "Content-Type": "application/json"},
@@ -93,18 +160,41 @@ Rules: Do not invent part numbers or dates. Use null when unknown. Dates must be
     data['llm_used'] = True
     return data
 
-def validate_extraction(data: Dict[str, Any], db: Session) -> Dict[str, Any]:
+def validate_extraction(data: Dict[str, Any], db: Session, text: str | None = None) -> Dict[str, Any]:
     errors = []
     warnings = []
+    raw_priority = (data.get('priority') or '').strip().lower()
+    priority = PRIORITY_BY_KEY.get(raw_priority)
+    raw_updates = data.get('updates') if isinstance(data.get('updates'), dict) else {}
+    updates = {}
+    for key in ('title', 'old_part_number', 'new_part_number', 'reason', 'risk_notes', 'description'):
+        value = raw_updates.get(key)
+        if isinstance(value, str) and value.strip():
+            updates[key] = value.strip()
+    if raw_updates.get('effective_date'):
+        try:
+            updates['effective_date'] = date.fromisoformat(str(raw_updates['effective_date'])).isoformat()
+        except Exception:
+            errors.append(f"Requested effective date '{raw_updates['effective_date']}' is invalid (expected YYYY-MM-DD).")
+    update_priority = PRIORITY_BY_KEY.get((raw_updates.get('priority') or '').strip().lower())
+    if update_priority:
+        updates['priority'] = update_priority
+    if text:
+        # The LLM may fill updates for plain descriptions; keep only explicit change requests.
+        updates = {key: value for key, value in updates.items() if _explicitly_requested(text, key)}
     cleaned = {
         'title': (data.get('title') or '').strip() or 'Untitled ECR',
         'old_part_number': data.get('old_part_number'),
         'new_part_number': data.get('new_part_number'),
         'effective_date': data.get('effective_date'),
         'reason': data.get('reason'),
+        'priority': priority,
+        'risk_notes': (data.get('risk_notes') or '').strip() or None,
+        'updates': updates,
         'constraints': data.get('constraints') or [],
         'extraction_method': data.get('extraction_method'),
-        'llm_used': data.get('llm_used', False)
+        'llm_used': data.get('llm_used', False),
+        'llm_error': data.get('llm_error'),
     }
     # validate parts exist
     old_part = _find_part_by_number(db, cleaned['old_part_number'])
@@ -113,10 +203,6 @@ def validate_extraction(data: Dict[str, Any], db: Session) -> Dict[str, Any]:
         errors.append(f"Old part '{cleaned['old_part_number']}' not found in master data.")
     if cleaned['new_part_number'] and not new_part:
         errors.append(f"New part '{cleaned['new_part_number']}' not found in master data.")
-    if not cleaned['old_part_number']:
-        warnings.append('Old part number not detected.')
-    if not cleaned['new_part_number']:
-        warnings.append('New part number not detected.')
     # validate date
     eff = None
     if cleaned['effective_date']:
@@ -125,8 +211,6 @@ def validate_extraction(data: Dict[str, Any], db: Session) -> Dict[str, Any]:
         except Exception:
             errors.append(f"Effective date '{cleaned['effective_date']}' is invalid (expected YYYY-MM-DD).")
             cleaned['effective_date'] = None
-    else:
-        warnings.append('Effective date not detected.')
     if old_part and new_part and old_part.id == new_part.id:
         errors.append('Old and new part are the same.')
     cleaned['old_part_id'] = old_part.id if old_part else None
@@ -148,7 +232,7 @@ async def extract_change_request(text: str, db: Session) -> Dict[str, Any]:
         data['llm_error'] = str(e)
         data['llm_used'] = False
         data['extraction_method'] = 'rule_based_fallback_after_llm_error'
-    return validate_extraction(data, db)
+    return validate_extraction(data, db, text=text)
 
 def _collect_numbers(obj, prefix='') -> Dict[str, float]:
     # collect numeric values for consistency checking
@@ -286,7 +370,7 @@ async def generate_decision_brief(context: Dict[str, Any]) -> Dict[str, Any]:
                 "Include: recommended scenario, alternatives, cost trade-offs, shortage risks, inventory implications, conflicts, forecast confidence, reasons.\n\n"
                 f"PAYLOAD:\n{json.dumps(source_payload, default=str)[:12000]}"
             )
-            async with httpx.AsyncClient(timeout=45.0) as client:
+            async with httpx.AsyncClient(timeout=90.0) as client:
                 resp = await client.post(
                     f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
                     headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "Content-Type": "application/json"},

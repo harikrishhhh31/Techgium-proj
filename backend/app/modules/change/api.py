@@ -3,9 +3,14 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pathlib import Path
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db.session import get_db
+from app.models.models import EngineeringChangeRequest
 from app.modules.auth.api import get_current_user, require_role
 
 from . import workflow
@@ -19,6 +24,7 @@ from .workflow import (
     pending_submissions,
     publish_impact_summary,
     publish_planner_decision,
+    start_resource_review,
     update_ecr_status,
 )
 
@@ -26,6 +32,26 @@ router = APIRouter(prefix="/change-control/ecrs", tags=["change-management"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[dict, Depends(get_current_user)]
 requester_role = Depends(require_role("change_manager"))
+
+
+def _legacy_ecrs(db: Session):
+    return select(EngineeringChangeRequest).where(
+        EngineeringChangeRequest.extracted_data["module_ecr_id"].as_integer().is_not(None)
+    )
+
+
+def _linked_legacy_ecr(db: Session, ecr_id: int):
+    if inspect(db.connection()).has_table(EngineeringChangeRequest.__tablename__):
+        return db.scalar(_legacy_ecrs(db).where(
+            EngineeringChangeRequest.extracted_data["module_ecr_id"].as_integer() == ecr_id
+        ))
+    return None
+
+
+def _attachment_paths(ecr: dict, legacy: EngineeringChangeRequest | None) -> list[str]:
+    paths = ecr.get("attachments") or []
+    uploaded = (legacy.extracted_data or {}).get("justification_path") if legacy else None
+    return list(dict.fromkeys([*paths, *([uploaded] if uploaded else [])]))
 
 
 @router.post(
@@ -49,12 +75,21 @@ def list_requests(db: Db, actor: Actor):
     dependencies=[Depends(require_role("resource_manager"))],
 )
 def resource_queue(db: Db):
+    review_starts = workflow.resource_review_starts(db=db)
+    legacy_by_id = {}
+    if inspect(db.connection()).has_table(EngineeringChangeRequest.__tablename__):
+        legacy_by_id = {row.extracted_data["module_ecr_id"]: row for row in db.scalars(_legacy_ecrs(db))}
     return [
-        {**get_revision(ecr["id"], ecr["revision"], db=db)["fields"],
+        {**fields,
+         "description": fields.get("description") or (legacy.description if legacy else None),
+         "resource_review_started_at": review_starts.get((ecr["id"], ecr["revision"])),
+         "attachments": _attachment_paths(ecr, legacy),
          "engineering_reply": next((entry["comment"] for entry in reversed(workflow.feedback_history(ecr["id"], db))
                                     if entry["revision"] == ecr["revision"] and entry["status"] == Status.SUBMITTED), None),
          **{key: ecr[key] for key in ("id", "status", "current_owner", "revision", "updated_at")}}
         for ecr in list_ecrs(db=db) if ecr["revision"]
+        for fields in [get_revision(ecr["id"], ecr["revision"], db=db)["fields"]]
+        for legacy in [legacy_by_id.get(ecr["id"])]
     ]
 
 
@@ -64,12 +99,35 @@ def resource_queue(db: Db):
     dependencies=[Depends(require_role("resource_manager"))],
 )
 def resource_revision(ecr_id: int, revision: int, db: Db):
-    return get_revision(ecr_id, revision, db=db)
+    record = get_revision(ecr_id, revision, db=db)
+    live = get_ecr(ecr_id, db=db)
+    legacy = _linked_legacy_ecr(db, ecr_id)
+    fields = record["fields"]
+    return {**record, "fields": {**fields, "attachments": _attachment_paths(live, legacy),
+            "description": fields.get("description") or (legacy.description if legacy and revision == live["revision"] else None)}}
 
 
 @router.get("/{ecr_id}", summary="Read your engineering change request", dependencies=[requester_role])
 def read(ecr_id: int, db: Db, actor: Actor):
     return workflow.requester_ecr(ecr_id, db=db, actor=actor)
+
+
+@router.get(
+    "/{ecr_id}/attachments/{index}",
+    summary="Download an ECR attachment",
+    dependencies=[Depends(get_current_user)],
+)
+def attachment(ecr_id: int, index: int, db: Db):
+    ecr = get_ecr(ecr_id, db=db)
+    legacy = _linked_legacy_ecr(db, ecr_id)
+    attachments = _attachment_paths(ecr, legacy)
+    if index < 0 or index >= len(attachments):
+        raise HTTPException(404, "Attachment not found")
+    root = Path(settings.JUSTIFICATION_DIR).resolve()
+    path = (root / attachments[index]).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(404, "Attachment not found")
+    return FileResponse(path, media_type="application/pdf", filename=path.name)
 
 
 @router.post("/{ecr_id}/revisions/{revision}/reply", summary="Resubmit a returned ECR with Engineering clarification",

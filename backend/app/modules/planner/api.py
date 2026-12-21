@@ -323,7 +323,8 @@ def review(ecr_id: int, db: Db):
         PlannerComment.ecr_id == ecr_id, PlannerComment.revision == revision,
     ).order_by(PlannerComment.id))
     return {
-        "ecr": {**record, "status": ecr["status"]},
+        "ecr": {**record, "status": ecr["status"],
+                "fields": {**record["fields"], "attachments": ecr.get("attachments") or []}},
         "resource_report": report if report and report["status"] == "submitted" else None,
         "analysis": _review_run(ecr_id, revision, report, db),
         "decisions": list_decisions(db=db, ecr_id=ecr_id),

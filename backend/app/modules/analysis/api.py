@@ -17,7 +17,7 @@ from app.modules.audit.api import log_event
 from app.modules.change import api as change_api
 from app.modules.resource import api as resource_api
 
-from .engine import calculate
+from .engine import calculate, effective_date_from_snapshot
 from .models import AnalysisRun, Conflict, Scenario
 
 router = APIRouter(prefix="/analysis", tags=["analysis"], dependencies=[Depends(require_app_access)])
@@ -35,8 +35,15 @@ class RunOptions(BaseModel):
 def _read(db: Session, run: AnalysisRun) -> dict:
     scenarios = db.scalars(select(Scenario).where(Scenario.run_id == run.id).order_by(Scenario.code))
     conflicts = db.scalars(select(Conflict).where(Conflict.run_id == run.id).order_by(Conflict.id))
+    result = run.result
+    if "effective_date_check" not in result:
+        try:
+            check = effective_date_from_snapshot(run.snapshot, date.fromisoformat(run.as_of), run.horizon_weeks)
+        except (KeyError, TypeError, ValueError):
+            check = None
+        result = {**result, "effective_date_check": check}
     return {
-        **run.result,
+        **result,
         "run_id": run.id, "ecr_id": run.ecr_id, "revision": run.revision,
         "snapshot_id": run.snapshot_id, "horizon_weeks": run.horizon_weeks, "seed": run.seed, "as_of": run.as_of,
         "created_at": run.created_at.replace(tzinfo=run.created_at.tzinfo or timezone.utc).isoformat(),
@@ -45,7 +52,7 @@ def _read(db: Session, run: AnalysisRun) -> dict:
 
 
 def get_verified_numbers(run_id: int, *, db: Session) -> dict:
-    """Get the exact stored output for rendering or grounding a decision brief."""
+    """Get the stored analysis and evidence derived from its saved snapshot."""
     run = db.get(AnalysisRun, run_id)
     if run is None:
         raise HTTPException(404, "Analysis run not found")

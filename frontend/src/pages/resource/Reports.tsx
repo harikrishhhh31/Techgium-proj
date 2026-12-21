@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { errorMessage, reportFields, reportNotes, resource } from '../../api/resource'
 import type { Assessment, Ecr, Overview, Report, ReportField, ReportInput, WorkItem } from '../../api/resource'
@@ -64,7 +64,7 @@ export function ReportList({ overview, status }: { overview: Overview; status: '
 const fieldLabels = { ...reportFields, ...reportNotes, risk_level: 'Risk severity' }
 type Key = keyof typeof fieldLabels
 const keys = Object.keys(fieldLabels) as Key[]
-const required: ReportField[] = ['stock_exposure', 'shortage_risk', 'lead_time_check', 'summary']
+const required: ReportField[] = ['stock_exposure', 'lead_time_check', 'summary']
 
 export function HistoricalReport({ id, revision }: { id: number; revision: number }) {
   const [data, setData] = useState<{ evidence: Assessment; report: Report } | null>(null)
@@ -92,13 +92,11 @@ function readDraft(item: Ecr & { report: Report | null }, storageKey: string): R
 }
 
 const sectionFields: Record<AssessmentTab, Key[]> = {
-  Overview: ['risk_level'], 'BOM Impact': ['bom_observations'], 'Stock Exposure': ['stock_exposure'],
+  'BOM Impact': ['bom_observations'],
   'Purchase Orders': ['po_observations', 'po_cancellation_notes', 'po_deferral_notes'],
-  'Demand & Shortage': ['demand_observations', 'shortage_risk', 'mitigation'],
   'Supplier & Lead Time': ['lead_time_check', 'delivery_observations', 'expedite_requirements', 'supplier_feedback', 'alternate_suppliers', 'supplier_commitments'],
-  'Constraint Conflicts': ['constraint_observations'], 'Cost Impact': ['material_cost_notes', 'cost_questions'],
-  'Stock Disposal': ['existing_stock_use', 'alternative_uses', 'rework_options', 'supplier_returns', 'disposal_requirements', 'stock_dumping_questions'],
-  Summary: ['summary', 'identified_risks', 'operational_actions', 'recommendations', 'additional_remarks'],
+  'Cost Impact': ['material_cost_notes', 'cost_questions'],
+  Summary: ['risk_level', 'summary', 'stock_exposure', 'identified_risks', 'constraint_observations', 'operational_actions', 'recommendations', 'additional_remarks'],
 }
 
 export function ReportEditor({ item, subject, demo, historical = false, initialEvidence, onSaved }: {
@@ -112,38 +110,14 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
     try { return item.report?.status !== 'submitted' && !!sessionStorage.getItem(key) } catch { return false }
   })
   const [busy, setBusy] = useState(false)
-  const [dialog, setDialog] = useState<'preview' | 'submit' | null>(null)
-  const [error, setError] = useState('')
+  const [confirmSubmit, setConfirmSubmit] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null)
+  const noticeRef = useRef<HTMLParagraphElement>(null)
   const readOnly = item.report?.status === 'submitted' || item.status === 'returned' || demo || historical
-  const [tab, setTab] = useState<AssessmentTab>('Overview')
   const [evidence, setEvidence] = useState<Assessment | null>(initialEvidence ?? null)
   const [evidenceError, setEvidenceError] = useState('')
   const [retry, setRetry] = useState(0)
 
-  useEffect(() => {
-    const preview = searchParams.get('preview') === '1'
-    const submit = searchParams.get('submit') === '1'
-    if (!preview && !submit) return
-    if (preview) setDialog('preview')
-    if (submit && !busy && !readOnly) {
-      const missing = required.filter(field => !values[field].trim())
-      if (missing.length) {
-        setNotice({ tone: 'warning', text: 'Complete these sections before submission: ' + missing.map(field => fieldLabels[field]).join(', ') + '.' })
-      } else if (!evidence) {
-        // evidence still loading; keep param handled below and let user click submit when ready
-        setNotice({ tone: 'warning', text: 'Loading report evidence. Try Submit to Planner again in a moment.' })
-      } else if (!evidence.analysis) {
-        setNotice({ tone: 'warning', text: 'Run impact analysis for this revision before submitting.' })
-      } else {
-        setDialog('submit')
-      }
-    }
-    const next = new URLSearchParams(searchParams)
-    next.delete('preview')
-    next.delete('submit')
-    setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams, busy, readOnly, evidence, values])
   useEffect(() => {
     if (demo || initialEvidence) return
     const abort = new AbortController()
@@ -161,12 +135,17 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
     return () => window.removeEventListener('beforeunload', listener)
   }, [dirty, readOnly])
 
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [notice])
+
   function edit(field: Key, next: string) {
     const changed = { ...values, [field]: next }
     setValues(changed); setDirty(true); setNotice(null)
     try { sessionStorage.setItem(key, JSON.stringify(changed)) } catch { /* Saving on the server stays available. */ }
   }
-  function askSubmit() {
+  const askSubmit = useCallback(() => {
+    if (busy || readOnly) return
     const missing = required.filter(field => !values[field].trim())
     if (missing.length) {
       setNotice({ tone: 'warning', text: 'Complete these sections before submission: ' + missing.map(field => fieldLabels[field]).join(', ') + '.' })
@@ -176,11 +155,25 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
       setNotice({ tone: 'warning', text: 'Run impact analysis for this revision before submitting.' })
       return
     }
-    setError(''); setNotice(null); setDialog('submit')
-  }
+    setNotice(null); setConfirmSubmit(true)
+  }, [busy, readOnly, values, evidence])
+
+  useEffect(() => {
+    const submit = searchParams.get('submit') === '1'
+    if (!submit && searchParams.get('preview') !== '1') return
+    if (submit && !readOnly) {
+      if (busy || !evidence) return
+      askSubmit()
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete('preview')
+    next.delete('submit')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, busy, readOnly, evidence, askSubmit])
+
   async function persist(submit: boolean) {
     if (busy || readOnly) return
-    setBusy(true); setError(''); setNotice(null)
+    setBusy(true); setNotice(null)
     try {
       const payload = Object.fromEntries(keys.map(field => [field, values[field].trim() || null])) as ReportInput
       let saved = item.report
@@ -195,24 +188,23 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
       } else {
         setNotice({ tone: 'success', text: 'Draft saved.' })
       }
-      setDialog(null)
+      setConfirmSubmit(false)
     } catch (failure) {
-      setDialog(null); setNotice({ tone: 'error', text: errorMessage(failure) })
+      setConfirmSubmit(false); setNotice({ tone: 'error', text: errorMessage(failure) })
     } finally { setBusy(false) }
   }
   const note = (field: Key) => <Field key={field} label={fieldLabels[field] + (required.includes(field as ReportField) ? ' *' : '')}>
-    {field === 'risk_level' ? <select className={input} value={values[field]} disabled={readOnly || busy}
+    {field === 'risk_level' ? <select className={input} value={values[field]} disabled={busy}
         onChange={event => edit(field, event.target.value)}>
       <option value="">Unassessed</option>{['low', 'medium', 'high', 'critical'].map(level => <option key={level} value={level}>{human(level)}</option>)}
-    </select> : <textarea className={input} value={values[field]} maxLength={10000} rows={3} readOnly={readOnly || busy}
-      placeholder={readOnly ? '—' : 'Enter observations'} onChange={event => edit(field, event.target.value)} />}
+    </select> : <textarea className={input} value={values[field]} maxLength={10000} rows={3} readOnly={busy}
+      placeholder="Enter observations" onChange={event => edit(field, event.target.value)} />}
   </Field>
   const noticeStyle = notice?.tone === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
     : notice?.tone === 'warning' ? 'border-amber-200 bg-amber-50 text-amber-900'
     : 'border-red-200 bg-red-50 text-red-900'
   return <div className="flex min-h-[calc(100dvh-10rem)] flex-col gap-4">
-    {notice && <p role="status" className={`rounded-md border p-3 text-sm ${noticeStyle}`}>{notice.text}</p>}
-    {error && <ErrorBox text={error} />}
+    {notice && <p ref={noticeRef} role="status" className={`rounded-md border p-3 text-sm ${noticeStyle}`}>{notice.text}</p>}
     {evidenceError && <ErrorBox text={evidenceError} retry={() => setRetry(value => value + 1)} />}
     <Panel title={`ECR-${item.id} · ${item.title}`} action={<Badge value={item.report?.status ?? 'Draft'} />}>
       <DetailGrid pairs={[
@@ -222,52 +214,20 @@ export function ReportEditor({ item, subject, demo, historical = false, initialE
         ['Overall risk', values.risk_level ? human(values.risk_level) : 'Unassessed'],
       ]} />
     </Panel>
-    {values.summary && <Panel title="Assessment finding"><p>{values.summary}</p></Panel>}
-    {!!evidence?.analysis?.scenarios.length && !readOnly && <details className="rounded-md bg-white p-3">
-      <summary className="cursor-pointer font-medium">Compare planning options</summary>
-      <p className="my-2">These projections use analysis run {evidence.analysis.run_id}. Selecting an option updates the draft recommendation.</p>
-      <ul className="divide-y">{evidence.analysis.scenarios.map(option => <li key={option.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-        <div><strong>{option.label}</strong><p>Projected shortage {option.shortage_quantity} units · Action cost {option.action_cost ?? 'awaiting estimate'}</p></div>
-        <button type="button" className={button} disabled={busy || !option.eligible}
-          onClick={() => edit('recommendations', `${option.label} (${option.id}). Projected shortage: ${option.shortage_quantity} units. Based on analysis run ${evidence.analysis?.run_id}.`)}>
-          {option.eligible ? 'Use recommendation' : 'Unavailable'}</button>
-      </li>)}</ul>
-      {values.recommendations && <p role="status" className="mt-2">{values.recommendations}</p>}
-    </details>}
-    <details className="rounded-md bg-white p-3"><summary className="cursor-pointer font-medium">Explore assessment evidence</summary>
-      <nav aria-label="Assessment sections" className="flex flex-wrap items-center gap-1 rounded border bg-white p-1">
-        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-          {assessmentTabs.map(label => <button className={`${button} shrink-0 ${label === tab ? 'bg-brand-100 text-brand-700' : ''}`}
-            key={label} type="button" aria-current={label === tab ? 'true' : undefined} onClick={() => setTab(label)}>{label}</button>)}
-        </div>
-      </nav>
-    </details>
-    <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 px-4 py-3">
-        <h2 className="text-lg font-semibold">{tab}</h2>
+    {!evidence && !evidenceError && <Empty>{demo ? 'Planning evidence unavailable.' : 'Loading planning evidence…'}</Empty>}
+    {assessmentTabs.map(label => <Panel key={label} title={label}>
+      <div className="space-y-4">
+        {evidence && label !== 'Summary' && <AssessmentEvidence evidence={evidence} tab={label} interactive={!readOnly} />}
+        {readOnly ? <DetailGrid pairs={sectionFields[label].map(field => [fieldLabels[field],
+          values[field] || (field === 'cost_questions' || field === 'stock_dumping_questions' ? finance : '—')])} />
+          : <div className="grid gap-3 lg:grid-cols-2">{sectionFields[label].map(note)}</div>}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-        <div className="space-y-4">
-          {evidence ? <AssessmentEvidence key={tab} evidence={evidence} tab={tab} /> :
-            <Empty>{evidenceError || demo ? 'Planning evidence unavailable.' : 'Loading planning evidence…'}</Empty>}
-          <details><summary className="cursor-pointer">{readOnly ? 'Read assessment notes' : 'Review or edit assessment notes'}</summary>
-            <div className="grid gap-3 lg:grid-cols-2">{sectionFields[tab].map(note)}</div></details>
-        </div>
-      </div>
-    </section>
+    </Panel>)}
     {!readOnly && <div className="flex flex-wrap justify-end gap-2 rounded-lg border bg-white p-3">
       <button type="button" className={`${button} shrink-0`} disabled={busy} onClick={() => void persist(false)}>Save draft</button>
       <button type="button" className={`${primary} shrink-0`} disabled={busy || !evidence?.analysis} title={!evidence?.analysis ? 'Run impact analysis first' : undefined} onClick={askSubmit}>Submit to Planner</button>
     </div>}
-    {dialog === 'preview' && <Dialog title={`Resource report · ECR-${item.id}`} close={() => setDialog(null)}>
-      <p className="mb-3 text-sm font-medium">{item.title} · Revision {item.revision}</p>
-      <div className="space-y-4">{assessmentTabs.map(label => <Panel key={label} title={label}>
-        {evidence && <AssessmentEvidence evidence={evidence} tab={label} interactive={false} />}
-        <div className="mt-3"><DetailGrid pairs={sectionFields[label].map(field =>
-          [fieldLabels[field], values[field] || (field === 'cost_questions' || field === 'stock_dumping_questions' ? finance : '—')])} /></div>
-      </Panel>)}</div>
-    </Dialog>}
-    {dialog === 'submit' && <Dialog title="Submit Resource report" close={() => { if (!busy) setDialog(null) }}>
+    {confirmSubmit && <Dialog title="Submit Resource report" close={() => { if (!busy) setConfirmSubmit(false) }}>
       <p className="mb-4 text-sm">Submit revision {item.revision} of ECR-{item.id} to the Planner? The submitted report will be read-only.</p>
       <button className={primary} disabled={busy} onClick={() => void persist(true)}>{busy ? 'Submitting…' : 'Confirm submission'}</button>
     </Dialog>}

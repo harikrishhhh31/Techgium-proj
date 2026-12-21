@@ -48,6 +48,14 @@ def assessment_reader():
 AssessmentReader = Annotated[Callable[..., dict], Depends(assessment_reader)]
 
 
+def require_dataset_reader(actor: Actor):
+    if not {"change_manager", "resource_manager"}.intersection(actor["roles"]):
+        raise HTTPException(403, "Role required")
+
+
+dataset_reader = Depends(require_dataset_reader)
+
+
 @router.get("/templates", summary="List required CSV columns by upload type")
 def templates():
     return {kind: list(spec.model_fields) for kind, (spec, _, _) in TEMPLATES.items()}
@@ -77,12 +85,12 @@ def validate_csv(kind: UploadType, file: Annotated[UploadFile, File()], db: Db, 
     return preview_csv(kind, file.file.read(MAX_UPLOAD_BYTES + 1), file.filename or "", actor["sub"], db=db, mapping=mapping)
 
 
-@router.get("/datasets", summary="Read counts for uploaded planning datasets", dependencies=[resource_writer])
+@router.get("/datasets", summary="Read counts for uploaded planning datasets", dependencies=[dataset_reader])
 def dataset_summary(db: Db):
     return dataset_counts(db=db)
 
 
-@router.get("/datasets/{kind}", summary="Read uploaded rows for a planning dataset", dependencies=[resource_writer])
+@router.get("/datasets/{kind}", summary="Read uploaded rows for a planning dataset", dependencies=[dataset_reader])
 def dataset(kind: UploadType, db: Db):
     return list_dataset(kind, db=db)
 

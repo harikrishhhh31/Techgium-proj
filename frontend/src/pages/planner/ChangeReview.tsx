@@ -4,6 +4,7 @@ import { plannerApi } from "./api"
 import type { AssistantAnswer, PlannerDecision, Precedent, ReviewPayload } from "./types"
 import { fmtDate, fmtDateTime, label } from "./types"
 import { SeverityBadge, StatusBadge } from "./Inbox"
+import { API_BASE } from "../../api/client"
 
 const reportFields = [
   ["stock_exposure","Stock exposure"],["shortage_risk","Shortage risk"],["lead_time_check","Lead-time check"],
@@ -112,6 +113,10 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
           <Item k="New part ID" v={String(fields.new_part_id)} />
           <div className="sm:col-span-2"><dt className="text-slate-500">Reason</dt><dd className="mt-0.5 whitespace-pre-wrap">{fields.reason || "-"}</dd></div>
           {fields.risk_notes && <div className="sm:col-span-2"><dt className="text-slate-500">Risk notes</dt><dd className="mt-0.5 whitespace-pre-wrap">{fields.risk_notes}</dd></div>}
+          {fields.attachments?.length ? <div className="sm:col-span-2"><dt className="text-slate-500">Attachments</dt>
+            <dd className="mt-0.5 flex flex-col gap-1">{fields.attachments.map((name, index) =>
+              <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
+                href={`${API_BASE}/change-control/ecrs/${ecr.ecr_id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</dd></div> : null}
         </dl>
       </Panel>
 

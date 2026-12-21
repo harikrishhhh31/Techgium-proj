@@ -70,6 +70,20 @@ class ECRCreate(BaseModel):
     new_part_number: Optional[str] = None
     effective_date: Optional[date] = None
     reason: Optional[str] = None
+    priority: str = 'Medium'
+    risk_notes: Optional[str] = None
+    requested_by: str = 'Change Control'
+    status: str = 'draft'
+
+class ECRUpdate(BaseModel):
+    title: str
+    description: Optional[str] = None
+    old_part_number: Optional[str] = None
+    new_part_number: Optional[str] = None
+    effective_date: Optional[date] = None
+    reason: Optional[str] = None
+    priority: str = 'Medium'
+    risk_notes: Optional[str] = None
     requested_by: str = 'Change Control'
 
 class ECRExtractRequest(BaseModel):

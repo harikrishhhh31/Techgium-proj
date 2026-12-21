@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS demand_period (
 CREATE TABLE IF NOT EXISTS ecr (
     id INTEGER NOT NULL,
     requester_subject VARCHAR(255) NOT NULL,
-    status VARCHAR(32) NOT NULL,
+    status VARCHAR(32) NOT NULL CHECK (status IN ('Draft', 'Submitted', 'With resource', 'With planner', 'Returned', 'Approved', 'Approved with conditions', 'Held', 'Rejected')),
     current_owner VARCHAR(16) NOT NULL,
     fields JSON NOT NULL,
     revision INTEGER NOT NULL,
@@ -250,6 +250,15 @@ CREATE TABLE IF NOT EXISTS ecr_revision (
 
 CREATE INDEX IF NOT EXISTS ix_ecr_revision_ecr_id ON ecr_revision (ecr_id);
 
+CREATE TABLE IF NOT EXISTS resource_review_start (
+    ecr_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    started_by VARCHAR(255) NOT NULL,
+    started_at DATETIME NOT NULL,
+    PRIMARY KEY (ecr_id, revision),
+    FOREIGN KEY(ecr_id, revision) REFERENCES ecr_revision (ecr_id, number)
+);
+
 CREATE TABLE IF NOT EXISTS parts (
     id INTEGER NOT NULL,
     part_number VARCHAR NOT NULL,
@@ -318,26 +327,7 @@ CREATE TABLE IF NOT EXISTS department_constraints (
 
 CREATE INDEX IF NOT EXISTS ix_department_constraints_id ON department_constraints (id);
 
-CREATE TABLE IF NOT EXISTS engineering_change_requests (
-    id INTEGER NOT NULL,
-    ecr_number VARCHAR NOT NULL,
-    title VARCHAR NOT NULL,
-    description TEXT,
-    old_part_id INTEGER,
-    new_part_id INTEGER,
-    effective_date DATE,
-    reason TEXT,
-    status VARCHAR,
-    requested_by VARCHAR,
-    created_at DATETIME,
-    extracted_data JSON,
-    PRIMARY KEY (id),
-    UNIQUE (ecr_number),
-    FOREIGN KEY(old_part_id) REFERENCES parts (id),
-    FOREIGN KEY(new_part_id) REFERENCES parts (id)
-);
 
-CREATE INDEX IF NOT EXISTS ix_engineering_change_requests_id ON engineering_change_requests (id);
 
 CREATE TABLE IF NOT EXISTS inventory (
     id INTEGER NOT NULL,

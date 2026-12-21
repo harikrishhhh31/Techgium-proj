@@ -1,15 +1,17 @@
 """Engineering change lifecycle, revisions, and submission events."""
 
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import literal, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.modules.audit import api as audit_api
 
-from .models import ECR, ECRFeedback, ECRRevision, utc_now
+from .models import ECR, ECRFeedback, ECRRevision, ResourceReviewStart, utc_now
 from .schemas import Status
 from .validation import parse_fields, validate_fields
 
@@ -151,6 +153,31 @@ def list_ecrs(*, db: Session, requester_subject: str | None = None) -> list[dict
     return [_ecr_data(ecr) for ecr in db.scalars(query)]
 
 
+def resource_review_starts(*, db: Session) -> dict[tuple[int, int], datetime]:
+    current = select(ResourceReviewStart).join(
+        ECR, (ECR.id == ResourceReviewStart.ecr_id) & (ECR.revision == ResourceReviewStart.revision)
+    )
+    return {(row.ecr_id, row.revision): row.started_at.replace(tzinfo=timezone.utc) for row in db.scalars(current)}
+
+
+def start_resource_review(ecr_id: int, revision: int, *, db: Session, actor: Actor) -> datetime:
+    _require_role(actor, "resource_manager")
+    if revision < 1:
+        raise HTTPException(409, "Start review on the current submitted revision")
+    eligible = select(ECR.id, ECR.revision, literal(actor["sub"]), literal(utc_now())).where(
+        ECR.id == ecr_id, ECR.revision == revision, ECR.status == Status.SUBMITTED, ECR.current_owner == "resource"
+    )
+    statement = insert(ResourceReviewStart).from_select(["ecr_id", "revision", "started_by", "started_at"], eligible)
+    started_at = db.scalar(statement.on_conflict_do_nothing().returning(ResourceReviewStart.started_at))
+    if started_at is None:
+        ecr = _find_ecr(db, ecr_id)
+        if ecr.revision != revision or ecr.status != Status.SUBMITTED or ecr.current_owner != "resource":
+            raise HTTPException(409, "This revision is no longer awaiting Resource review. Refresh the queue.")
+        started_at = db.get(ResourceReviewStart, (ecr_id, revision)).started_at
+    db.commit()
+    return started_at.replace(tzinfo=timezone.utc)
+
+
 def create_ecr(payload: dict, *, db: Session, actor: Actor) -> dict:
     _require_role(actor, "change_manager")
     fields = parse_fields(payload)
@@ -171,6 +198,16 @@ def edit_ecr(ecr_id: int, payload: dict, *, db: Session, actor: Actor) -> dict:
     ecr.updated_at = utc_now()
     sync_current_owner(ecr, db)
     return _finish(db, ecr, actor, "ecr.edited", warnings)
+
+
+def attach_ecr(ecr_id: int, attachment: str, *, db: Session, actor: Actor) -> dict:
+    """Add an attachment reference without changing status or revision."""
+    ecr = _find_ecr(db, ecr_id)
+    _require_role(actor, "change_manager")
+    fields = parse_fields({**ecr.fields, "attachments": [*(ecr.fields.get("attachments") or []), attachment]})
+    ecr.fields = fields.model_dump(mode="json")
+    ecr.updated_at = utc_now()
+    return _finish(db, ecr, actor, "ecr.attachment_added", [], attachment=attachment)
 
 
 def update_ecr_status(
