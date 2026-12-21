@@ -1,14 +1,15 @@
 ﻿import { useEffect, useState } from "react"
-import type { ReactNode } from "react"
+import { useRef } from "react"
 import { plannerApi } from "./api"
-import type { PlannerDecision, Precedent, ReviewPayload } from "./types"
+import type { Precedent, ReviewPayload } from "./types"
 import { fmtDate, fmtDateTime, label } from "./types"
 import { SeverityBadge, StatusBadge } from "./Inbox"
 import { API_BASE } from "../../api/client"
-import { reportFields, reportNotes } from "../../api/resource"
-import { Badge, DetailGrid } from "../resource/ui"
+import { ImpactAnalysis } from "../resource/ImpactAnalysis"
+import { Badge, DetailGrid, EcrHeader, Empty, ErrorBox, Loading, Panel, button, ecrStageStyle, input, linkStyle, primary } from "../resource/ui"
 
-const reportEntries = Object.entries({ ...reportFields, ...reportNotes })
+const stages = ["Overview", "Resource Report", "Constraints", "Scenario Comparison", "Planner Decision"] as const
+type Stage = typeof stages[number]
 
 export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack: () => void }) {
   const [data, setData] = useState<ReviewPayload | null>(null)
@@ -17,6 +18,9 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [includeIneligible, setIncludeIneligible] = useState(false)
+  const [stage, setStage] = useState<Stage>("Overview")
+  const reviewTop = useRef<HTMLDivElement>(null)
+  const nextStage = stages[stages.indexOf(stage) + 1]
   // decision form
   const [decision, setDecision] = useState("approve")
   const [reason, setReason] = useState("")
@@ -55,12 +59,14 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     catch (e: any) { setError(e.message) } finally { setBusy(false) }
   }
 
-  if (loading) return <div className="text-sm text-slate-500">Loading review…</div>
-  if (error && !data) return <div className="space-y-3"><div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div><button className="text-sm text-brand-700 underline" onClick={onBack}>Back to inbox</button></div>
+  if (loading) return <Loading label="Loading review" />
+  if (error && !data) return <div className="space-y-3"><ErrorBox text={error} retry={load} /><button type="button" className={linkStyle} onClick={onBack}>Back to inbox</button></div>
   if (!data) return null
 
   const ecr = data.ecr
   const fields = ecr.fields
+  const oldPart = fields.old_part_number ?? `ID ${fields.old_part_id}`
+  const newPart = fields.new_part_number ?? `ID ${fields.new_part_id}`
   const report = data.resource_report
   const analysis = data.analysis
   const scenarios = analysis?.scenarios ?? []
@@ -84,22 +90,22 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   const needsScenario = decision === "approve" || decision === "approve_with_conditions"
   const canDecide = reason.trim().length > 0 && (!needsScenario || scenarios.some((scenario: any) => scenario.id === selectedScenario && scenario.eligible)) && (decision !== "approve_with_conditions" || conditions.some(c => c.trim()))
 
-  return <div className="space-y-5">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <button className="text-sm text-brand-700 underline mb-1" onClick={onBack}>← Back to inbox</button>
-        <h2 className="text-xl font-semibold">Change Review — ECR-{ecr.ecr_id}</h2>
-        <p className="text-sm text-slate-500">{fields.title}</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <StatusBadge value={ecr.status} />
-        {ecr.status === "submitted" && <button className="rounded border px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50" disabled={busy} onClick={startReview}>Mark under review</button>}
-      </div>
-    </div>
-    {error && <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
-    {msg && <div className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">{msg}</div>}
+  const advance = () => {
+    setStage(nextStage)
+    reviewTop.current?.scrollIntoView({ block: "start" })
+    reviewTop.current?.focus({ preventScroll: true })
+  }
+  return <div className="space-y-4" ref={reviewTop} tabIndex={-1} aria-label="Change review">
+    <button type="button" className={linkStyle} onClick={onBack}>← Back to inbox</button>
+    <EcrHeader id={ecr.ecr_id} revision={ecr.revision} title={fields.title} priority={fields.priority} status={ecr.status}
+      oldPart={oldPart} newPart={newPart} effectiveDate={fields.proposed_effective_date} requester={fields.requester}>
+      {stages.map(name => <button type="button" key={name} aria-current={stage === name ? "step" : undefined}
+        className={ecrStageStyle(stage === name)} onClick={() => setStage(name)}>{name}</button>)}
+    </EcrHeader>
+    {error && <ErrorBox text={error} />}
+    {msg && <p role="status" className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">{msg}</p>}
 
-    <div className="grid gap-4">
+    {stage === "Overview" &&
       <Panel title="Change details">
         <div className="space-y-4">
           <DetailGrid columns="sm:grid-cols-2" pairs={[
@@ -110,8 +116,8 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             ["Priority", fields.priority ? <Badge value={fields.priority} /> : "Not specified."],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ["Old part", fields.old_part_number ?? `ID ${fields.old_part_id}`],
-            ["New part", fields.new_part_number ?? `ID ${fields.new_part_id}`],
+            ["Old part", oldPart],
+            ["New part", newPart],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
             ["Risk notes", fields.risk_notes || "No risk notes provided."],
@@ -130,20 +136,17 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             ["Proposed effectivity", fmtDate(fields.proposed_effective_date)], ["Submitted", fmtDateTime(ecr.submitted_at)],
           ]} />
         </div>
-      </Panel>
+        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+          {ecr.status === "submitted" && <button type="button" className={button} disabled={busy} onClick={startReview}>Mark under review</button>}
+          <button type="button" className={primary} onClick={advance}>Next stage</button>
+        </div>
+      </Panel>}
 
-      <Panel title="Resource Planning report" subtitle={report ? `Status: ${label(report.status)} · updated ${fmtDateTime(report.updated_at)}` : "No submitted resource report"}>
-        {!report ? <p className="text-sm text-slate-500">The resource report for this revision is not available.</p> :
-          <div className="space-y-3 text-sm">
-            <div className="flex flex-wrap gap-2"><StatusBadge value={report.status} /><span className="text-slate-600">Risk severity <strong>{report.risk_level ? label(report.risk_level) : "Unassessed"}</strong></span></div>
-            <dl className="space-y-2">
-              {reportEntries.map(([key, lbl]) => <div key={key}><dt className="text-slate-500">{lbl}</dt><dd className="whitespace-pre-wrap break-words">{report[key] || "None provided"}</dd></div>)}
-            </dl>
-            {report.analysis_reference && <p className="text-xs text-slate-500">Analysis reference: run #{report.analysis_reference.run_id} ({report.analysis_reference.as_of})</p>}
-          </div>}
-      </Panel>
-    </div>
+    {stage === "Resource Report" && (report
+      ? <ImpactAnalysis id={ecr.ecr_id} revision={ecr.revision} runId={report.analysis_reference?.run_id} />
+      : <Panel title="Resource Planning report"><Empty>No submitted Resource Planning report is available for this revision.</Empty></Panel>)}
 
+    {stage === "Scenario Comparison" &&
     <Panel title="Scenario comparison" subtitle={analysis ? `Run #${analysis.run_id} · as of ${analysis.as_of} · horizon ${analysis.horizon_weeks}w` : "No analysis run available"}
       action={analysis && <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
         <input type="checkbox" checked={includeIneligible} onChange={event => setIncludeIneligible(event.target.checked)} />
@@ -198,9 +201,9 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
           })}
         </div>
       </>}
-    </Panel>
+    </Panel>}
 
-    <Panel title="Conflict panel" subtitle="Conflicts with rule and suggested action">
+    {stage === "Constraints" && <Panel title="Constraint conflicts">
       {conflicts.length === 0 ? <p className="text-sm text-slate-500">No conflicts detected.</p> :
         <div className="space-y-2">
           {conflicts.map((c: any, i: number) => <div key={i} className={`rounded border p-3 text-sm ${c.severity==="high"||c.severity==="critical"?"bg-red-50 border-red-200":c.severity==="medium"?"bg-amber-50 border-amber-200":"bg-slate-50 border-slate-200"}`}>
@@ -209,8 +212,9 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             <div className="mt-1 text-slate-600"><span className="font-medium">Suggested action:</span> {c.recommendation}</div>
           </div>)}
         </div>}
-    </Panel>
+    </Panel>}
 
+    {stage === "Planner Decision" && <>
     <Panel title="Similar past decisions" subtitle="Relevant precedents from recorded decisions, with the stored outcome label">
       {data.precedents.length === 0 ? <p className="text-sm text-slate-500">No similar past ECR decisions found.</p> :
         <div className="space-y-3">
@@ -243,7 +247,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
       <div className="grid gap-4 lg:grid-cols-2 text-sm">
         <div className="space-y-3">
           <label className="block">Action
-            <select className="mt-1 w-full rounded border px-3 py-2" value={decision} onChange={e => setDecision(e.target.value)}>
+            <select className={`mt-1 ${input}`} value={decision} onChange={e => setDecision(e.target.value)}>
               <option value="approve">Approve</option>
               <option value="approve_with_conditions">Approve with conditions</option>
               <option value="hold">Hold</option>
@@ -252,13 +256,13 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             </select>
           </label>
           {needsScenario && <label className="block">Selected scenario (required for approval)
-            <select className="mt-1 w-full rounded border px-3 py-2" value={selectedScenario} onChange={e => setSelectedScenario(e.target.value)}>
+            <select className={`mt-1 ${input}`} value={selectedScenario} onChange={e => setSelectedScenario(e.target.value)}>
               <option value="">Select an eligible scenario…</option>
               {scenarios.filter((s:any)=>s.eligible).map((s:any)=><option key={s.id} value={s.id}>{s.id} — {s.label} (score {s.score})</option>)}
             </select>
           </label>}
           <label className="block">Reason (required)
-            <textarea className="mt-1 w-full rounded border px-3 py-2 min-h-[100px]" value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain the decision for audit and requester feedback." />
+            <textarea className={`mt-1 min-h-[100px] ${input}`} value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain the decision for audit and requester feedback." />
           </label>
         </div>
         <div className="space-y-3">
@@ -271,41 +275,17 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             <button type="button" className="rounded border px-3 py-1.5 text-sm hover:bg-slate-50" onClick={() => setConditions([...conditions, ""])}>Add condition</button>
           </div>}
           {decision === "return" && <p className="text-slate-600">The reason will be sent back to Change Management as requester feedback.</p>}
-          <button disabled={busy || !canDecide} className="rounded bg-brand-600 px-4 py-2 text-white hover:bg-brand-700 disabled:opacity-50" onClick={submit}>
+          <button type="button" disabled={busy || !canDecide} className={primary} onClick={submit}>
             {busy ? "Recording…" : "Record decision"}
           </button>
         </div>
       </div>
     </Panel>
-
-    <Panel title="Decision history" subtitle="Previous decisions for this ECR">
-      {data.decisions.length === 0 ? <p className="text-sm text-slate-500">No decisions recorded yet.</p> :
-        <div className="overflow-auto"><table className="min-w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs text-slate-600"><tr>{["When","Revision","Decision","Scenario","Planner","Reason","Conditions"].map(h=><th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
-          <tbody className="divide-y">
-            {data.decisions.map((d: PlannerDecision) => <tr key={d.id}>
-              <td className="px-3 py-2 whitespace-nowrap">{fmtDateTime(d.created_at)}</td>
-              <td className="px-3 py-2">{d.revision}</td>
-              <td className="px-3 py-2"><StatusBadge value={d.decision} /></td>
-              <td className="px-3 py-2">{d.selected_scenario || "-"}</td>
-              <td className="px-3 py-2">{d.planner}</td>
-              <td className="px-3 py-2 min-w-[14rem] whitespace-pre-wrap">{d.reason}</td>
-              <td className="px-3 py-2">{d.conditions.length ? d.conditions.join("; ") : "-"}</td>
-            </tr>)}
-          </tbody>
-        </table></div>}
-    </Panel>
+    </>}
+    {stage !== "Overview" && nextStage && <div className="flex justify-end">
+      <button type="button" className={primary} onClick={advance}>Next stage</button>
+    </div>}
   </div>
 }
 
-function Panel({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
-  return <section className="rounded-lg border bg-white">
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-      <div><h3 className="font-semibold">{title}</h3>{subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}</div>
-      {action}
-    </div>
-    <div className="p-4">{children}</div>
-  </section>
-}
-function Item({ k, v }: { k: string; v: string }) { return <div><dt className="text-slate-500">{k}</dt><dd className="mt-0.5">{v || "-"}</dd></div> }
 function Metric({ label, value }: { label: string; value: string }) { return <div className="rounded border bg-slate-50 p-3"><div className="text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold">{value}</div></div> }

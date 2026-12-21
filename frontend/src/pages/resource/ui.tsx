@@ -53,13 +53,38 @@ export function Badge({ value }: { value: string }) {
   return <span className={`inline-block whitespace-nowrap rounded px-2 py-1 text-xs font-medium ring-1 ring-inset ${style}`}>{human(value)}</span>
 }
 
-export function Panel({ title, children, action, className = '' }: { title?: string; children: ReactNode; action?: ReactNode; className?: string }) {
+export function Panel({ title, subtitle, children, action, className = '' }: { title?: string; subtitle?: string; children: ReactNode; action?: ReactNode; className?: string }) {
   return <section className={`min-w-0 rounded-lg border border-slate-200 bg-white ${className}`}>
     {(title || action) && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
-      {title && <h2 className="text-lg font-semibold">{title}</h2>}{action}
+      {title && <div><h2 className="text-lg font-semibold">{title}</h2>
+        {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}</div>}{action}
     </div>}
     <div className="p-4">{children}</div>
   </section>
+}
+
+export const ecrStageStyle = (active: boolean) =>
+  `whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-brand-500 ${active ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-brand-700'}`
+
+export function EcrHeader({ id, revision, title, priority, status, oldPart, newPart, effectiveDate, requester, children }: {
+  id: number; revision: number; title: string; priority?: string | null; status: string;
+  oldPart: string; newPart: string; effectiveDate: string; requester: string; children: ReactNode
+}) {
+  return <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
+    <div className="p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="text-xs text-brand-700">ECR-{id} · Revision {revision}</strong>
+        {priority && <Badge value={priority} />}<Badge value={status} />
+      </div>
+      <h2 className="mt-2 break-words text-base font-semibold">{title}</h2>
+      <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-slate-600">
+        <span>{oldPart} → {newPart}</span><span>Effective {date(effectiveDate)}</span><span>Requester: {requester}</span>
+      </p>
+    </div>
+    <nav aria-label="ECR workspace" className="flex overflow-x-auto border-t border-slate-200 px-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+      {children}
+    </nav>
+  </div>
 }
 
 export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {

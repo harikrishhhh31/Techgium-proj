@@ -1,16 +1,14 @@
 ﻿import { useState } from "react"
 import Inbox from "./Inbox"
 import ChangeReview from "./ChangeReview"
-import MaterialPlanningView from "./MaterialPlanningView"
 import { api } from "../../api/client"
 import { Icon } from "../resource/ui"
 
-type Screen = "inbox" | "review" | "materials"
+type Screen = "inbox" | "review"
 
 const nav = [
   { id: "inbox" as const, label: "Planner Inbox", icon: "queue" },
   { id: "review" as const, label: "Change Review", icon: "analysis" },
-  { id: "materials" as const, label: "Material Planning", icon: "data" },
 ]
 
 export default function PlannerWorkspace({ subject }: { subject?: string }) {
@@ -65,9 +63,8 @@ export default function PlannerWorkspace({ subject }: { subject?: string }) {
       <div className="p-6 space-y-4">
         {screen === "inbox" && <Inbox onOpen={openReview} />}
         {screen === "review" && (selectedEcr
-          ? <ChangeReview ecrId={selectedEcr} onBack={() => setScreen("inbox")} />
+          ? <ChangeReview key={selectedEcr} ecrId={selectedEcr} onBack={() => setScreen("inbox")} />
           : <div className="rounded-lg border bg-white p-6 text-sm text-slate-600">Select an ECR from the inbox to review. <button className="text-brand-700 underline" onClick={() => setScreen("inbox")}>Go to inbox</button></div>)}
-        {screen === "materials" && <MaterialPlanningView />}
       </div>
     </main>
   </div>
