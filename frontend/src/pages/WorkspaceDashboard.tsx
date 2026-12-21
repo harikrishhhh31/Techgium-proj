@@ -11,7 +11,6 @@ import type { Column } from './resource/ui'
 type ReviewReport = {
   ecr_id: number
   revision: number
-  impact_summary: Record<string, any> | null
   planner_decision: Record<string, any> | null
 }
 type EcrRow = {
@@ -105,20 +104,6 @@ function ChangeManagerDashboard() {
   const hasActiveFilters = Boolean(q || priority || start || end)
   const showFilters = baseRows.length > 0 || hasActiveFilters
 
-  const reportSummaryText = (item: EcrRow) => {
-    const summary = item.report?.impact_summary
-    if (!summary) return '—'
-    if (typeof summary === 'string') return summary
-    return summary.summary || summary.recommendation || JSON.stringify(summary)
-  }
-
-  const decisionText = (item: EcrRow) => {
-    const decision = item.report?.planner_decision
-    if (!decision) return human(item.status)
-    const label = String(decision.decision || decision.status || item.status || 'Recorded').replace(/_/g, ' ')
-    return decision.reason ? `${label} — ${decision.reason}` : label
-  }
-
   const columns: Column<EcrRow>[] = [
     { id: 'id', label: 'ECR ID', value: x => x.ecr_number, render: x => <Link className={linkStyle} to={`/ecr/${x.id}`} state={{ backTo: queuePath }}>{x.ecr_number}</Link> },
     { id: 'title', label: 'Change title', value: x => x.title, render: x => <Link className={'block min-w-44 ' + linkStyle} to={`/ecr/${x.id}`} state={{ backTo: queuePath }}>{x.title}</Link> },
@@ -129,27 +114,8 @@ function ChangeManagerDashboard() {
   ]
 
   if (stage === 'decisions') {
-    columns.push(
-      { id: 'decision', label: 'Decision', fixed: true, value: decisionText, render: x => (
-        <div className="space-y-1">
-          <Badge value={human(x.status)} />
-          {x.report?.planner_decision?.reason && <p className="break-words">{x.report.planner_decision.reason}</p>}
-        </div>
-      ) },
-      { id: 'summary', label: 'Result summary report', value: reportSummaryText, render: x => (
-        <div className="max-w-xs text-slate-700">
-          <div>{reportSummaryText(x)}</div>
-          {x.report?.planner_decision?.conditions && (
-            <div className="mt-1 text-slate-500">
-              <span className="font-semibold">Conditions: </span>
-              {Array.isArray(x.report.planner_decision.conditions)
-                ? x.report.planner_decision.conditions.join('; ')
-                : String(x.report.planner_decision.conditions)}
-            </div>
-          )}
-        </div>
-      ) },
-    )
+    columns.push({ id: 'decision', label: 'Decision', fixed: true,
+      value: x => human(x.status), render: x => <Badge value={x.status} /> })
   }
 
   columns.push({
