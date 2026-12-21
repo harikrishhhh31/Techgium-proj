@@ -48,10 +48,10 @@ def _linked_legacy_ecr(db: Session, ecr_id: int):
     return None
 
 
-def _attachment_paths(ecr: dict, legacy: EngineeringChangeRequest | None) -> list[str]:
+def _attachment_paths(ecr: dict, legacy: EngineeringChangeRequest | None, revision_fields: dict) -> list[str]:
     paths = ecr.get("attachments") or []
     uploaded = (legacy.extracted_data or {}).get("justification_path") if legacy else None
-    return list(dict.fromkeys([*paths, *([uploaded] if uploaded else [])]))
+    return list(dict.fromkeys([*paths, *([uploaded] if uploaded else []), *(revision_fields.get("attachments") or [])]))
 
 
 @router.post(
@@ -83,7 +83,7 @@ def resource_queue(db: Db):
         {**fields,
          "description": fields.get("description") or (legacy.description if legacy else None),
          "resource_review_started_at": review_starts.get((ecr["id"], ecr["revision"])),
-         "attachments": _attachment_paths(ecr, legacy),
+         "attachments": _attachment_paths(ecr, legacy, fields),
          "engineering_reply": next((entry["comment"] for entry in reversed(workflow.feedback_history(ecr["id"], db))
                                     if entry["revision"] == ecr["revision"] and entry["status"] == Status.SUBMITTED), None),
          **{key: ecr[key] for key in ("id", "status", "current_owner", "revision", "updated_at")}}
@@ -99,11 +99,16 @@ def resource_queue(db: Db):
     dependencies=[Depends(require_role("resource_manager"))],
 )
 def resource_revision(ecr_id: int, revision: int, db: Db):
+    return review_revision(ecr_id, revision, db=db)
+
+
+def review_revision(ecr_id: int, revision: int, *, db: Session):
     record = get_revision(ecr_id, revision, db=db)
     live = get_ecr(ecr_id, db=db)
     legacy = _linked_legacy_ecr(db, ecr_id)
     fields = record["fields"]
-    return {**record, "fields": {**fields, "attachments": _attachment_paths(live, legacy),
+    current_fields = fields if revision == live["revision"] else get_revision(ecr_id, live["revision"], db=db)["fields"]
+    return {**record, "fields": {**fields, "attachments": _attachment_paths(live, legacy, current_fields),
             "description": fields.get("description") or (legacy.description if legacy and revision == live["revision"] else None)}}
 
 
@@ -120,7 +125,8 @@ def read(ecr_id: int, db: Db, actor: Actor):
 def attachment(ecr_id: int, index: int, db: Db):
     ecr = get_ecr(ecr_id, db=db)
     legacy = _linked_legacy_ecr(db, ecr_id)
-    attachments = _attachment_paths(ecr, legacy)
+    fields = get_revision(ecr_id, ecr["revision"], db=db)["fields"] if ecr["revision"] else {}
+    attachments = _attachment_paths(ecr, legacy, fields)
     if index < 0 or index >= len(attachments):
         raise HTTPException(404, "Attachment not found")
     root = Path(settings.JUSTIFICATION_DIR).resolve()

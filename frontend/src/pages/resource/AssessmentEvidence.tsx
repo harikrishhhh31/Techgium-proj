@@ -101,14 +101,9 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
   const prices = partNumbers.map(part => evidence.prices.find(row => row.part_number === part)?.unit_price)
     .map(value => typeof value === 'number' ? value : null)
   const formatMoney = (value: number | null | undefined) => assessmentMoney(value, evidence.currency)
-  const stock = partNumbers.map(part => inventoryTotals(inventory, part))
   const projection = run?.projection ?? []
-  const final = projection[projection.length - 1]
   const demand = (column: 'old_demand' | 'new_demand') => projection.length
     ? projection.reduce((total, week) => total + week[column], 0) : null
-  const oldOpenPo = evidence.has_planning_data && partNumbers[0]
-    ? orders.filter(row => row.part_number === partNumbers[0] && row.status === 'open')
-      .reduce((sum, row) => sum + Number(row.open_quantity), 0) : null
   const forecastEffectivity = projection.find(row => row.effectivity)?.starts
   const oldExposure = run?.exposure.old_obsolete_quantity
   const exposureValue = run?.exposure.old_obsolete_value
@@ -224,11 +219,6 @@ export function AssessmentEvidence({ evidence, tab, interactive = true }: {
       ['Material value at risk', formatMoney(exposureValue)],
     ]} />
   }
-  if (tab === 'Stock Disposal') return <DetailGrid pairs={[
-    ['Projected remaining old-part stock', number(final?.old_stock)], ['Reserved old-part stock', number(stock[0]?.reserved)],
-    ['Expected old-part consumption', number(demand('old_demand'))], ['Outstanding old-part POs', number(oldOpenPo)],
-    ['Potential obsolete stock', number(oldExposure)], ['Material value at risk', formatMoney(exposureValue)], ['Disposal cost', finance],
-  ]} />
   return <DetailGrid pairs={[
     ['Analysis run', run?.run_id], ['Snapshot', run?.snapshot_id], ['Analysis timestamp', date(run?.created_at, true)],
     ['Old-part exposure', number(oldExposure)], ['New-part shortage', number(run?.new_shortage_quantity)],

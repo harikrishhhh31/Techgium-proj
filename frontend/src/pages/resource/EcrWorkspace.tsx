@@ -124,7 +124,8 @@ function Impact({ analysis, item, prices, stock, schedules, status, refresh }: {
         ['Old-part unit price', typeof oldPrice === 'number' ? money(oldPrice) : 'Awaiting finance input'],
         ['New-part unit price', typeof newPrice === 'number' ? money(newPrice) : 'Awaiting finance input'],
         ['New-part excess value', money(analysis.exposure.new_excess_value)],
-        ['Estimated material cost', typeof newPrice === 'number' ? money(analysis.projection.reduce((sum, row) => sum + row.new_demand, 0) * newPrice) : 'Awaiting finance input'],
+        ['Percentage difference', typeof oldPrice === 'number' && oldPrice > 0 && typeof newPrice === 'number'
+          ? `${number((newPrice - oldPrice) / oldPrice * 100)}%` : 'Awaiting finance input'],
         ['Material value at risk', money(analysis.exposure.old_obsolete_value)],
       ]} /></Panel>
     </div>
@@ -224,6 +225,14 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     This ECR is unavailable in the Resource queue.
   </Empty>
 
+  // missing values read as a hint instead of the default em dash
+  const show = (value: unknown, fallback: string) => {
+    const text = String(value ?? '').trim()
+    return text && text !== '-' ? text : <span className="italic text-slate-400">{fallback}</span>
+  }
+  const partLabel = (id: number | null, ref: string) =>
+    id == null ? '' : (overview.parts.find(part => part.id === id)?.name ?? ref)
+
   const status = analysisStatus(item, overview, jobs[item.id])
   const analysis = item.review.analysis
   const reportRevision = Number(params.get('revision'))
@@ -300,27 +309,24 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
       <Panel title="Change details">
         <div className="space-y-4">
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Reason for change', item.reason], ['Change type', item.change_type],
-          ]} />
-          <DetailGrid columns="" pairs={[[ 'Description', item.description || 'No description provided.' ]]} />
-          <DetailGrid columns="md:grid-cols-3" pairs={[
-            ['ECM priority', <Badge value={item.priority} />],
-            ['Old part', overview.parts.find(part => part.id === item.old_part_id)?.name ?? item.oldPart],
-            ['New part', overview.parts.find(part => part.id === item.new_part_id)?.name ?? item.newPart],
+            ['Reason for change', show(item.reason, 'No reason provided.')],
+            ['Change type', show(item.change_type, 'Not specified.')],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Affected products', item.affected_products?.join(', ')],
-            ['Expected benefit', item.expected_benefit],
-            ['Customer or market basis', item.customer_or_market_basis],
-            ['Preferred option', item.preferred_option],
+            ['Description', show(item.description, 'No description provided.')],
+            ['Priority', item.priority ? <Badge value={item.priority} /> : show('', 'Not specified.')],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Risk notes', item.risk_notes?.trim() || 'No risk notes provided.'],
+            ['Old part', show(partLabel(item.old_part_id, item.oldPart), 'Not specified.')],
+            ['New part', show(partLabel(item.new_part_id, item.newPart), 'Not specified.')],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ['Risk notes', show(item.risk_notes, 'No risk notes provided.')],
             ['Attachments', item.attachments?.length
               ? <span className="flex flex-col gap-1">{item.attachments.map((name, index) =>
                   <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
                     href={`${API_BASE}/change-control/ecrs/${item.id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</span>
-              : 'None listed'],
+              : show('', 'No attachments uploaded.')],
           ]} />
         </div>
         {item.engineering_reply && <p className="mt-4 break-words text-sm">Engineering reply: {item.engineering_reply}</p>}

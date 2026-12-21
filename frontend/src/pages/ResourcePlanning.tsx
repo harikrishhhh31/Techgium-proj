@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
+import { Notice } from './Notice'
+import { Panel } from './resource/ui'
 
 export default function ResourcePlanning() {
   const [constraints, setConstraints] = useState<any[]>([])
@@ -31,16 +33,12 @@ export default function ResourcePlanning() {
 
   if (loading) return <div className="text-slate-500">Loading resource planning data...</div>
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold">Resource Planning Workspace</h2>
-        <p className="text-slate-500 text-sm">Capacity/supplier constraints, lead-time predictions, and cross-team conflict visibility.</p>
-      </div>
-      {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
+    <div className="space-y-4">
+      <p className="text-sm text-slate-500">Capacity/supplier constraints, lead-time predictions, and cross-team conflict visibility.</p>
+      <Notice error={error} onClose={() => setError(null)} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Department Constraints</h3>
+        <Panel title="Department Constraints">
           <div className="overflow-auto">
             <table className="min-w-full text-sm">
               <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">Department</th><th className="py-2 pr-2">Name</th><th className="py-2 pr-2">Type</th><th className="py-2 pr-2">Value</th><th className="py-2">Notes</th></tr></thead>
@@ -57,10 +55,9 @@ export default function ResourcePlanning() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
 
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Supplier Lead-Time Predictions</h3>
+        <Panel title="Supplier Lead-Time Predictions">
           <p className="text-sm text-slate-500 mb-3">Weighted historical average with percentile bands (deterministic model).</p>
           <div className="overflow-auto">
             <table className="min-w-full text-sm">
@@ -82,11 +79,10 @@ export default function ResourcePlanning() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
       </div>
 
-      <div className="bg-white border rounded-lg p-4">
-        <h3 className="font-semibold mb-3">Cross-team Conflict Monitor</h3>
+      <Panel title="Cross-team Conflict Monitor">
         <p className="text-sm text-slate-500 mb-3">Conflicts detected for draft/analyzed ECRs (date, supplier, material, capacity, contradictions).</p>
         <div className="space-y-4">
           {conflictsByEcr.map((c:any) => (
@@ -107,7 +103,7 @@ export default function ResourcePlanning() {
           ))}
           {conflictsByEcr.length === 0 && <div className="text-sm text-slate-500">No active ECRs to monitor.</div>}
         </div>
-      </div>
+      </Panel>
     </div>
   )
 }

@@ -291,7 +291,13 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
 
     conflicts = find_conflicts(ecr, snapshot, active_changes, base, as_of)
     suppliers = {row["supplier_code"]: row for row in snapshot["suppliers"]}
-    primary = suppliers.get(new["supplier_code"])
+    current_codes = {order["supplier_code"] for order in snapshot["open_pos"]
+                     if order["part_number"] == new_number}
+    if new["supplier_code"]:
+        current_codes.add(new["supplier_code"])
+    primary = suppliers.get(new["supplier_code"]) if new["supplier_code"] else None
+    if primary is None and len(current_codes) == 1:
+        primary = suppliers.get(next(iter(current_codes)))
     reliability = primary["on_time_rate"] * 100 if primary else 50
     allowed = _limit(snapshot, {new["id"]}, "max_expedite_days", effective) or 0
     expedited = [(max(0, day - allowed) if day > effectivity else day, quantity) for day, quantity in new_pos]
@@ -300,7 +306,7 @@ def calculate(ecr: dict, snapshot: dict, active_changes: list[dict], as_of: date
     known_suppliers = set(snapshot.get("part_suppliers", {}).get(new_number, ()))
     alternatives = sorted(
         (row for code, row in suppliers.items() if code in known_suppliers
-         and code != new["supplier_code"] and code not in excluded
+         and code not in current_codes and code not in excluded
          and row["lead_time_days"] < horizon * 7),
         key=lambda row: (row["lead_time_days"], -row["on_time_rate"], row["supplier_code"]),
     )

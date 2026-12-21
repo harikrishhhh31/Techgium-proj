@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { ExtractionPanel, mergeExtractedFields } from './ecrExtraction'
+import { Notice } from './Notice'
+import { Panel, button, input, primary } from './resource/ui'
 
 const emptyForm = { title: '', description: '', old_part_number: '', new_part_number: '', effective_date: '', reason: '', priority: '', risk_notes: '', requested_by: 'Change Control' }
 
@@ -34,14 +36,13 @@ export default function ChangeControl() {
 
   const saveEcr = async (status: 'draft' | 'submitted') => {
     setError(null); setMsg(null)
-    // drafts may be saved incomplete; only submitted ECRs need every field
-    const optional = status === 'draft' ? ['old_part_number', 'new_part_number', 'priority', 'risk_notes'] : []
-    const empty = Object.entries(form).filter(([key, value]) => !optional.includes(key) && !value.trim()).map(([key]) => key)
-    if (empty.length) { setError(`Fill every field before saving the ECR: ${empty.join(', ')}.`); return }
-    if (!justification) { setError('Attach the PDF before saving the ECR.'); return }
+    // only title and reason are required to create an ECR
+    const empty = (['title', 'reason'] as const).filter(key => !form[key].trim())
+    if (empty.length) { setError(`Fill the required fields before saving the ECR: ${empty.join(', ')}.`); return }
     try {
-      const created = await api.post<any>('/ecrs', { ...form, status, effective_date: form.effective_date || null, old_part_number: form.old_part_number || null, new_part_number: form.new_part_number || null })
+      const created = await api.post<any>('/ecrs', { ...form, status: justification ? 'draft' : status, effective_date: form.effective_date || null, old_part_number: form.old_part_number || null, new_part_number: form.new_part_number || null })
       if (justification) await api.upload(`/ecrs/${created.id}/justification`, justification)
+      if (justification && status === 'submitted') await api.post(`/ecrs/${created.id}/submit`)
       resetForm()
       setMsg(status === 'draft' ? 'ECR saved in My ECRs as a draft.' : 'ECR submitted to Resource Planning.')
       await load()
@@ -65,45 +66,39 @@ export default function ChangeControl() {
 
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold">Change Control Workspace</h2>
-        <p className="text-slate-500 text-sm">Submit engineering change requests, extract structured fields, and trigger impact analysis.</p>
-      </div>
-      {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
+    <div className="space-y-4">
+      <p className="text-sm text-slate-500">Submit engineering change requests, extract structured fields, and trigger impact analysis.</p>
+      <Notice error={error} onClose={() => setError(null)} />
       {msg && <div className="bg-green-50 text-green-700 p-3 rounded border">{msg}</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <ExtractionPanel text={extractText} onTextChange={setExtractText} onExtract={doExtract} extracting={extracting} extracted={extracted} />
 
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Create / submit ECR</h3>
+        <Panel title="Create / submit ECR">
           <form onSubmit={submit} className="space-y-3 text-sm">
             <div>
               <label className="block text-slate-600 mb-1">Title</label>
-              <input className="w-full border rounded p-2" value={form.title} onChange={e=>setForm({...form,title:e.target.value})} required />
+              <input className={input} value={form.title} onChange={e=>setForm({...form,title:e.target.value})} required />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-600 mb-1">Old part number</label>
                 <input
                   list="parts-list"
-                  className="w-full border rounded p-2"
+                  className={input}
                   placeholder="Enter or select part number..."
                   value={form.old_part_number}
                   onChange={e=>setForm({...form,old_part_number:e.target.value})}
-                  required
                 />
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">New part number</label>
                 <input
                   list="parts-list"
-                  className="w-full border rounded p-2"
+                  className={input}
                   placeholder="Enter or select part number..."
                   value={form.new_part_number}
                   onChange={e=>setForm({...form,new_part_number:e.target.value})}
-                  required
                 />
               </div>
               <datalist id="parts-list">
@@ -113,44 +108,44 @@ export default function ChangeControl() {
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-slate-600 mb-1">Effective date</label>
-                <input type="date" className="w-full border rounded p-2" value={form.effective_date} onChange={e=>setForm({...form,effective_date:e.target.value})} required />
+                <input type="date" className={input} value={form.effective_date} onChange={e=>setForm({...form,effective_date:e.target.value})} />
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Priority</label>
-                <select className="w-full border rounded p-2" value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})} required>
+                <select className={input} value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})}>
                   <option value="">Select priority</option>
                   {['Low', 'Medium', 'High', 'Critical'].map(p => <option key={p} value={p}>{p}</option>)}
                 </select>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Requested by</label>
-                <input className="w-full border rounded p-2" value={form.requested_by} onChange={e=>setForm({...form,requested_by:e.target.value})} required />
+                <input className={input} value={form.requested_by} onChange={e=>setForm({...form,requested_by:e.target.value})} />
               </div>
             </div>
             <div>
               <label className="block text-slate-600 mb-1">Reason</label>
-              <input className="w-full border rounded p-2" value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})} required />
+              <input className={input} value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})} required />
             </div>
             <div>
               <label className="block text-slate-600 mb-1">Description</label>
-              <textarea className="w-full border rounded p-2 min-h-[80px]" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} required />
+              <textarea className={`${input} min-h-[80px]`} value={form.description} onChange={e=>setForm({...form,description:e.target.value})} />
             </div>
             <div>
               <label className="block text-slate-600 mb-1">Risk notes</label>
-              <textarea className="w-full border rounded p-2 min-h-[60px]" value={form.risk_notes} onChange={e=>setForm({...form,risk_notes:e.target.value})} required />
+              <textarea className={`${input} min-h-[60px]`} value={form.risk_notes} onChange={e=>setForm({...form,risk_notes:e.target.value})} />
             </div>
             <div>
               <label className="block text-slate-600 mb-1">Attachment (PDF, max 20 MB)</label>
-              <input ref={justificationInput} type="file" accept="application/pdf,.pdf" className="w-full border rounded p-2" required
+              <input ref={justificationInput} type="file" accept="application/pdf,.pdf" className={input}
                 onChange={e => setJustification(e.target.files?.[0] ?? null)} />
             </div>
             <div className="flex items-center gap-3">
-              <button type="submit" className="px-4 py-2 bg-slate-800 text-white rounded hover:bg-slate-900">Create ECR</button>
-              <button type="button" onClick={() => saveEcr('draft')} className="px-4 py-2 border border-slate-300 text-slate-700 rounded hover:bg-slate-50">Save as Draft</button>
-              <button type="button" onClick={resetForm} className="px-4 py-2 border border-slate-300 text-slate-700 rounded hover:bg-slate-50">Reset</button>
+              <button type="submit" className={primary}>Create ECR</button>
+              <button type="button" onClick={() => saveEcr('draft')} className={button}>Save as Draft</button>
+              <button type="button" onClick={resetForm} className={button}>Reset</button>
             </div>
           </form>
-        </div>
+        </Panel>
       </div>
     </div>
   )

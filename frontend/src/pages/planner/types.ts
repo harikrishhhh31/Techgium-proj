@@ -43,13 +43,6 @@ export type Precedent = {
   match_reasons: string[]
 }
 
-export type AssistantAnswer = {
-  question: string
-  answer: string
-  citations: string[]
-  grounded: boolean
-}
-
 export type ReviewPayload = {
   ecr: {
     id: number
@@ -59,9 +52,12 @@ export type ReviewPayload = {
     fields: {
       title: string
       reason: string
+      description?: string | null
       change_type: string
       old_part_id: number
       new_part_id: number
+      old_part_number?: string | null
+      new_part_number?: string | null
       proposed_effective_date: string
       requester: string
       priority: string
@@ -77,6 +73,8 @@ export type ReviewPayload = {
   }
   resource_report: any
   analysis: any
+  supplier_evidence: { current: { supplier_code: string; lead_time_days: number; on_time_rate: number }[];
+    alternatives: { supplier_code: string; lead_time_days: number; on_time_rate: number; qualified: boolean; restricted: boolean }[] } | null
   decisions: PlannerDecision[]
   comments: { id: number; ecr_id: number; revision: number; planner: string; comment: string; created_at: string }[]
   precedents: Precedent[]

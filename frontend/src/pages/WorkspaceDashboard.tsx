@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { RoleHandoff } from './resource/RoleHandoff'
 import { api } from '../api/client'
 import type { WorkspaceRole } from '../api/client'
-import { Icon } from './resource/ui'
+import { Icon, Loading } from './resource/ui'
 
 type Metric = { label: string; value: number }
 type Workspace = {
@@ -27,7 +27,6 @@ export const workspaces: Record<WorkspaceRole, Workspace> = {
         { label: 'Draft', value: ecrs.filter(ecr => norm(ecr.status) === 'draft').length },
         { label: 'With resource', value: ecrs.filter(ecr => ['submitted', 'with resource', 'with_resource'].includes(norm(ecr.status))).length },
         { label: 'With planner', value: ecrs.filter(ecr => ['under_review', 'with planner', 'with_planner', 'held'].includes(norm(ecr.status))).length },
-        { label: 'Returned', value: ecrs.filter(ecr => norm(ecr.status) === 'returned').length },
       ]
     },
   },
@@ -94,16 +93,16 @@ export default function WorkspaceDashboard({ role }: { role: WorkspaceRole }) {
   )
 
   return (
-    <section className="space-y-5" aria-labelledby="workspace-title">
+    <section className="space-y-4" aria-labelledby="workspace-title">
       <h2 id="workspace-title" className="text-xl font-semibold">{workspace.title}</h2>
       {role === 'change_manager' && links}
       {role === 'planner' && <RoleHandoff engineering={false} />}
       {unavailable && <p role="alert" className="text-sm text-slate-600">Workspace figures are unavailable.</p>}
-      {metrics === null && !unavailable && <p role="status" className="text-sm text-slate-600">Loading workspace figures…</p>}
+      {metrics === null && !unavailable && <Loading label="Loading workspace figures" />}
       {metrics && (
         <dl className="grid gap-4 sm:grid-cols-3">
           {metrics.map(({ label, value }) => (
-            <div key={label} className="rounded-md border border-slate-200 bg-white p-4">
+            <div key={label} className="rounded-lg border border-slate-200 bg-white p-4">
               <dt className="text-sm text-slate-600">{label}</dt>
               <dd className="mt-2 text-2xl font-semibold tabular-nums">{value}</dd>
             </div>

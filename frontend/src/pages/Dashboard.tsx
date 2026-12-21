@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts'
 import { Link } from 'react-router-dom'
+import { ErrorBox, Loading } from './resource/ui'
 
 export default function Dashboard() {
   const [summary, setSummary] = useState<any>(null)
@@ -27,8 +28,8 @@ export default function Dashboard() {
     })()
   }, [])
 
-  if (loading) return <div className="text-slate-500">Loading dashboard...</div>
-  if (error) return <div className="bg-red-50 text-red-700 p-4 rounded border">Error: {error}</div>
+  if (loading) return <Loading label="Loading dashboard" />
+  if (error) return <ErrorBox text={error} />
 
   const invChart = inventory.map(i => ({ name: i.part_number, on_hand: i.on_hand, reserved: i.reserved, in_transit: i.in_transit, safety: i.safety_stock }))
   const poChart = pos.slice(0, 8).map(p => ({ name: p.po_number, open_qty: p.open_qty, unit_cost: p.unit_cost }))
@@ -137,13 +138,13 @@ function Card({ title, value, sub, tone }: { title: string; value: any; sub?: st
 
 function Panel({ title, subtitle, children }: { title: string; subtitle?: string; children: any }) {
   return (
-    <div className="bg-white rounded-lg border border-slate-200 p-4">
-      <div className="mb-3">
-        <h2 className="font-semibold">{title}</h2>
+    <section className="min-w-0 rounded-lg border border-slate-200 bg-white">
+      <div className="border-b border-slate-200 px-4 py-3">
+        <h2 className="text-lg font-semibold">{title}</h2>
         {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
       </div>
-      {children}
-    </div>
+      <div className="p-4">{children}</div>
+    </section>
   )
 }
 

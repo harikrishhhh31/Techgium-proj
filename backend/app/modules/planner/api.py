@@ -239,7 +239,7 @@ def record_decision(ecr_id: int, payload: DecisionInput, *, db: Session, actor: 
     if payload.decision in APPROVALS and ecr["requester_subject"] == actor["sub"]:
         raise HTTPException(403, "A planner cannot approve an ECR they requested")
     if payload.analysis_run_id is not None:
-        run = analysis_api.get_verified_numbers(payload.analysis_run_id, db=db)
+        run = _eligible_run(analysis_api.get_verified_numbers(payload.analysis_run_id, db=db), db)
         if (run["ecr_id"], run["revision"]) != (ecr_id, revision):
             raise HTTPException(422, "The analysis run must belong to the current ECR revision")
     else:
@@ -309,24 +309,67 @@ def inbox(db: Db):
 
 def _review_run(ecr_id: int, revision: int, report: dict | None, db: Session) -> dict | None:
     reference = (report.get("analysis_reference") or {}) if report and report["status"] == "submitted" else {}
-    return (analysis_api.get_verified_numbers(reference["run_id"], db=db) if reference
-            else analysis_api.get_latest_run(ecr_id, revision, db=db))
+    run = (analysis_api.get_verified_numbers(reference["run_id"], db=db) if reference
+           else analysis_api.get_latest_run(ecr_id, revision, db=db))
+    return _eligible_run(run, db)
+
+
+def _eligible_run(run: dict | None, db: Session) -> dict | None:
+    if run is None:
+        return None
+    snapshot = analysis_api.get_resource_snapshot(run["run_id"], db=db)
+    current_codes = {order["supplier_code"] for order in snapshot.get("open_pos", [])
+                     if order.get("part_number") == run["new_part"]}
+    current_codes.update(part["supplier_code"] for part in snapshot.get("parts", [])
+                         if part.get("part_number") == run["new_part"] and part.get("supplier_code"))
+    scenarios = [{**scenario, "eligible": False}
+                 if scenario.get("alternate_supplier_code") in current_codes else scenario
+                 for scenario in run["scenarios"]]
+    eligible = [scenario for scenario in scenarios if scenario["eligible"]]
+    return {**run, "scenarios": scenarios,
+            "recommended_scenario": max(eligible, key=lambda scenario: scenario["score"])["id"] if eligible else None}
 
 
 @router.get("/ecrs/{ecr_id}/review", summary="Read the ECR revision, Resource report, and analysis")
 def review(ecr_id: int, db: Db):
     ecr = _submitted(ecr_id, db)
     revision = ecr["revision"]
-    record = change_api.get_revision(ecr_id, revision, db=db)
+    record = change_api.review_revision(ecr_id, revision, db=db)
+    fields = record["fields"]
+    old_part = resource_api.get_part(fields["old_part_id"], db=db) or {}
+    new_part = resource_api.get_part(fields["new_part_id"], db=db) or {}
     report = resource_api.get_report(ecr_id, revision, db=db)
     comments = db.scalars(select(PlannerComment).where(
         PlannerComment.ecr_id == ecr_id, PlannerComment.revision == revision,
     ).order_by(PlannerComment.id))
+    analysis = _review_run(ecr_id, revision, report, db)
+    supplier_evidence = None
+    if analysis:
+        snapshot = analysis_api.get_resource_snapshot(analysis["run_id"], db=db)
+        suppliers = {row["supplier_code"]: row for row in snapshot.get("suppliers", [])}
+        saved_new_part = next((part for part in snapshot.get("parts", [])
+                               if part.get("part_number") == analysis["new_part"]), {})
+        current_codes = {order["supplier_code"] for order in snapshot.get("open_pos", [])
+                         if order.get("part_number") == analysis["new_part"]}
+        if saved_new_part.get("supplier_code"):
+            current_codes.add(saved_new_part["supplier_code"])
+        eligible_codes = snapshot.get("part_suppliers", {}).get(analysis["new_part"], [])
+        restricted_codes = {row["supplier_code"] for row in snapshot.get("restrictions", [])
+                            if row.get("part_number") == analysis["new_part"]}
+        supplier_evidence = {
+            "current": [suppliers[code] for code in sorted(current_codes) if code in suppliers],
+            "alternatives": [{**supplier, "qualified": code in eligible_codes and code not in restricted_codes
+                              and supplier["lead_time_days"] < analysis["horizon_weeks"] * 7,
+                              "restricted": code in restricted_codes}
+                             for code, supplier in suppliers.items() if code not in current_codes],
+        }
     return {
-        "ecr": {**record, "status": ecr["status"],
-                "fields": {**record["fields"], "attachments": ecr.get("attachments") or []}},
+        "ecr": {**record, "status": ecr["status"], "fields": {
+            **fields, "old_part_number": old_part.get("part_number"), "new_part_number": new_part.get("part_number"),
+        }},
         "resource_report": report if report and report["status"] == "submitted" else None,
-        "analysis": _review_run(ecr_id, revision, report, db),
+        "analysis": analysis,
+        "supplier_evidence": supplier_evidence,
         "decisions": list_decisions(db=db, ecr_id=ecr_id),
         "comments": [_comment_data(comment) for comment in comments],
         "precedents": similar_precedents(ecr_id, db=db),

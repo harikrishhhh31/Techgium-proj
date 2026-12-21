@@ -1,17 +1,14 @@
 ﻿import { useEffect, useState } from "react"
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from "recharts"
+import type { ReactNode } from "react"
 import { plannerApi } from "./api"
-import type { AssistantAnswer, PlannerDecision, Precedent, ReviewPayload } from "./types"
+import type { PlannerDecision, Precedent, ReviewPayload } from "./types"
 import { fmtDate, fmtDateTime, label } from "./types"
 import { SeverityBadge, StatusBadge } from "./Inbox"
 import { API_BASE } from "../../api/client"
+import { reportFields, reportNotes } from "../../api/resource"
+import { Badge, DetailGrid } from "../resource/ui"
 
-const reportFields = [
-  ["stock_exposure","Stock exposure"],["shortage_risk","Shortage risk"],["lead_time_check","Lead-time check"],
-  ["cost_questions","Cost questions"],["stock_dumping_questions","Stock dumping questions"],["summary","Summary"],
-  ["mitigation","Mitigation"],["identified_risks","Identified risks"],["operational_actions","Operational actions"],
-  ["recommendations","Recommendations"],["additional_remarks","Additional remarks"],
-] as const
+const reportEntries = Object.entries({ ...reportFields, ...reportNotes })
 
 export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack: () => void }) {
   const [data, setData] = useState<ReviewPayload | null>(null)
@@ -19,14 +16,12 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [includeIneligible, setIncludeIneligible] = useState(false)
   // decision form
   const [decision, setDecision] = useState("approve")
   const [reason, setReason] = useState("")
   const [selectedScenario, setSelectedScenario] = useState("")
   const [conditions, setConditions] = useState<string[]>([""])
-  const [question, setQuestion] = useState("")
-  const [asking, setAsking] = useState(false)
-  const [chat, setChat] = useState<AssistantAnswer[]>([])
 
   const load = () => {
     const c = new AbortController()
@@ -38,7 +33,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     }, e => { if (!c.signal.aborted) setError(e.message) }).finally(() => { if (!c.signal.aborted) setLoading(false) })
     return () => c.abort()
   }
-  useEffect(() => { setChat([]); setQuestion(""); return load() }, [ecrId])
+  useEffect(() => { setIncludeIneligible(false); return load() }, [ecrId])
 
   const submit = async () => {
     setBusy(true); setError(null); setMsg(null)
@@ -60,17 +55,6 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     catch (e: any) { setError(e.message) } finally { setBusy(false) }
   }
 
-  const ask = async (q?: string) => {
-    const text = (q ?? question).trim()
-    if (!text) return
-    setAsking(true); setError(null)
-    try {
-      const answer = await plannerApi.askAssistant(ecrId, text)
-      setChat(c => [{ ...answer, question: text }, ...c])
-      setQuestion("")
-    } catch (e: any) { setError(e.message) } finally { setAsking(false) }
-  }
-
   if (loading) return <div className="text-sm text-slate-500">Loading review…</div>
   if (error && !data) return <div className="space-y-3"><div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div><button className="text-sm text-brand-700 underline" onClick={onBack}>Back to inbox</button></div>
   if (!data) return null
@@ -80,10 +64,25 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   const report = data.resource_report
   const analysis = data.analysis
   const scenarios = analysis?.scenarios ?? []
+  const visibleScenarios = includeIneligible ? scenarios : scenarios.filter((scenario: any) => scenario.eligible)
+  const supplierEvidence = data.supplier_evidence
+  const supplierStats = (supplier: { supplier_code: string; lead_time_days: number; on_time_rate: number }) =>
+    `${supplier.supplier_code}: ${supplier.lead_time_days} day lead time, ${(supplier.on_time_rate * 100).toFixed(0)}% on time`
+  const scenarioAction: Record<string, string> = {
+    S1: "Apply remaining old-part stock to new-part demand after cutover.",
+    S2: "Remove old-part PO receipts due on or after cutover from the plan.",
+    S3: "Bring forward open new-part PO receipts by the allowed expedite days.",
+    S4: "Model an additional new-part order from a different linked, unrestricted supplier.",
+  }
+  const scenarioLimit: Record<string, string> = {
+    S1: "Engineering approval for using the old part after cutover and any rework cost are not modeled.",
+    S2: "PO cancellation or deferral is not confirmed. Fees and refunds are not modeled.",
+    S3: "Earlier delivery is not supplier-confirmed. Expedite fees are not modeled.",
+    S4: "Supplier-specific quotes, available capacity, and delivery commitments are not recorded. Action cost uses the part price; lead time and on-time rate do not confirm delivery.",
+  }
   const conflicts = analysis?.conflicts ?? []
-  const chart = scenarios.map((s: any) => ({ name: s.id, cost: s.action_cost ?? (s.exposure?.old_obsolete_value ?? 0) + (s.exposure?.new_excess_value ?? 0), shortage: s.shortage_quantity ?? 0, score: s.score ?? 0 }))
   const needsScenario = decision === "approve" || decision === "approve_with_conditions"
-  const canDecide = reason.trim().length > 0 && (!needsScenario || !!selectedScenario) && (decision !== "approve_with_conditions" || conditions.some(c => c.trim()))
+  const canDecide = reason.trim().length > 0 && (!needsScenario || scenarios.some((scenario: any) => scenario.id === selectedScenario && scenario.eligible)) && (decision !== "approve_with_conditions" || conditions.some(c => c.trim()))
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -100,39 +99,56 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     {error && <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {msg && <div className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">{msg}</div>}
 
-    <div className="grid gap-4 xl:grid-cols-2">
-      <Panel title="Change Management request" subtitle="Submitted ECR revision">
-        <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-          <Item k="ECR" v={`ECR-${ecr.ecr_id} (rev ${ecr.revision})`} />
-          <Item k="Requester" v={fields.requester} />
-          <Item k="Change type" v={label(fields.change_type)} />
-          <Item k="Priority" v={label(fields.priority)} />
-          <Item k="Proposed effectivity" v={fmtDate(fields.proposed_effective_date)} />
-          <Item k="Submitted" v={fmtDateTime(ecr.submitted_at)} />
-          <Item k="Old part ID" v={String(fields.old_part_id)} />
-          <Item k="New part ID" v={String(fields.new_part_id)} />
-          <div className="sm:col-span-2"><dt className="text-slate-500">Reason</dt><dd className="mt-0.5 whitespace-pre-wrap">{fields.reason || "-"}</dd></div>
-          {fields.risk_notes && <div className="sm:col-span-2"><dt className="text-slate-500">Risk notes</dt><dd className="mt-0.5 whitespace-pre-wrap">{fields.risk_notes}</dd></div>}
-          {fields.attachments?.length ? <div className="sm:col-span-2"><dt className="text-slate-500">Attachments</dt>
-            <dd className="mt-0.5 flex flex-col gap-1">{fields.attachments.map((name, index) =>
-              <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
-                href={`${API_BASE}/change-control/ecrs/${ecr.ecr_id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</dd></div> : null}
-        </dl>
+    <div className="grid gap-4">
+      <Panel title="Change details">
+        <div className="space-y-4">
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ["Reason for change", fields.reason || "No reason provided."], ["Change type", label(fields.change_type)],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ["Description", fields.description || "No description provided."],
+            ["Priority", fields.priority ? <Badge value={fields.priority} /> : "Not specified."],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ["Old part", fields.old_part_number ?? `ID ${fields.old_part_id}`],
+            ["New part", fields.new_part_number ?? `ID ${fields.new_part_id}`],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ["Risk notes", fields.risk_notes || "No risk notes provided."],
+            ["Attachments", fields.attachments?.length
+              ? <span className="flex flex-col gap-1">{fields.attachments.map((name, index) =>
+                <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
+                  href={`${API_BASE}/change-control/ecrs/${ecr.ecr_id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</span>
+              : "None listed"],
+          ]} />
+          <DetailGrid columns="sm:grid-cols-2" pairs={[
+            ["Affected products", fields.affected_products?.join(", ") || "None provided"],
+            ["Expected benefit", fields.expected_benefit || "None provided"],
+            ["Customer or market basis", fields.customer_or_market_basis || "None provided"],
+            ["Preferred option", fields.preferred_option || "None provided"],
+            ["ECR", `ECR-${ecr.ecr_id} (rev ${ecr.revision})`], ["Requester", fields.requester],
+            ["Proposed effectivity", fmtDate(fields.proposed_effective_date)], ["Submitted", fmtDateTime(ecr.submitted_at)],
+          ]} />
+        </div>
       </Panel>
 
       <Panel title="Resource Planning report" subtitle={report ? `Status: ${label(report.status)} · updated ${fmtDateTime(report.updated_at)}` : "No submitted resource report"}>
         {!report ? <p className="text-sm text-slate-500">The resource report for this revision is not available.</p> :
           <div className="space-y-3 text-sm">
-            <div className="flex flex-wrap gap-2"><StatusBadge value={report.status} />{report.risk_level && <span className="text-slate-600">Risk: <strong>{label(report.risk_level)}</strong></span>}</div>
+            <div className="flex flex-wrap gap-2"><StatusBadge value={report.status} /><span className="text-slate-600">Risk severity <strong>{report.risk_level ? label(report.risk_level) : "Unassessed"}</strong></span></div>
             <dl className="space-y-2">
-              {reportFields.map(([key, lbl]) => report[key] ? <div key={key}><dt className="text-slate-500">{lbl}</dt><dd className="whitespace-pre-wrap">{String(report[key])}</dd></div> : null)}
+              {reportEntries.map(([key, lbl]) => <div key={key}><dt className="text-slate-500">{lbl}</dt><dd className="whitespace-pre-wrap break-words">{report[key] || "None provided"}</dd></div>)}
             </dl>
             {report.analysis_reference && <p className="text-xs text-slate-500">Analysis reference: run #{report.analysis_reference.run_id} ({report.analysis_reference.as_of})</p>}
           </div>}
       </Panel>
     </div>
 
-    <Panel title="Scenario comparison" subtitle={analysis ? `Run #${analysis.run_id} · as of ${analysis.as_of} · horizon ${analysis.horizon_weeks}w` : "No analysis run available"}>
+    <Panel title="Scenario comparison" subtitle={analysis ? `Run #${analysis.run_id} · as of ${analysis.as_of} · horizon ${analysis.horizon_weeks}w` : "No analysis run available"}
+      action={analysis && <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={includeIneligible} onChange={event => setIncludeIneligible(event.target.checked)} />
+        Include ineligible
+      </label>}>
       {!analysis ? <p className="text-sm text-slate-500">No analysis has been run for this revision.</p> : <>
         <div className="mb-4 grid gap-3 sm:grid-cols-4 text-sm">
           <Metric label="Recommended" value={analysis.recommended_scenario || "-"} />
@@ -140,30 +156,47 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
           <Metric label="Shortage probability" value={analysis.new_shortage_probability != null ? `${(analysis.new_shortage_probability * 100).toFixed(1)}%` : "-"} />
           <Metric label="Old obsolete qty" value={String(analysis.exposure?.old_obsolete_quantity ?? "-")} />
         </div>
-        <div className="overflow-auto">
-          <table className="min-w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs text-slate-600"><tr>
-              {["Scenario","Eligible","Score","Shortage qty","Action cost","Obsolete value","Excess value","Feasibility"].map(h=><th key={h} className="px-3 py-2 font-semibold">{h}</th>)}
-            </tr></thead>
-            <tbody className="divide-y">
-              {scenarios.map((s: any) => <tr key={s.id} className={s.id === analysis.recommended_scenario ? "bg-green-50" : ""}>
-                <td className="px-3 py-2 font-medium">{s.id} — {s.label}{s.id === analysis.recommended_scenario ? <span className="ml-2 text-xs text-green-700">(recommended)</span> : ""}</td>
-                <td className="px-3 py-2">{s.eligible ? <span className="text-green-700">Yes</span> : <span className="text-slate-500">No</span>}</td>
-                <td className="px-3 py-2 tabular-nums">{s.score}</td>
-                <td className="px-3 py-2 tabular-nums">{s.shortage_quantity}</td>
-                <td className="px-3 py-2 tabular-nums">{s.action_cost ?? "-"}</td>
-                <td className="px-3 py-2 tabular-nums">{s.exposure?.old_obsolete_value ?? "-"}</td>
-                <td className="px-3 py-2 tabular-nums">{s.exposure?.new_excess_value ?? "-"}</td>
-                <td className="px-3 py-2 tabular-nums">{s.components?.feasibility ?? "-"}</td>
-              </tr>)}
-            </tbody>
-          </table>
+        <p className="mb-4 text-xs text-slate-500">These are modeled outcomes from a saved snapshot. Eligibility and score do not confirm that an action can be executed.</p>
+        <div className="space-y-4">
+          {visibleScenarios.length === 0 && <p className="text-sm text-slate-500">
+            {scenarios.length ? "No eligible scenarios. Select Include ineligible to see the results." : "No scenarios in this analysis."}
+          </p>}
+          {visibleScenarios.map((s: any) => {
+            const misclassified = s.id === "S4" && supplierEvidence?.current.some(supplier => supplier.supplier_code === s.alternate_supplier_code)
+            return <section key={s.id} className={`rounded-lg border p-4 ${s.id === analysis.recommended_scenario ? "border-green-300 bg-green-50" : "border-slate-200"}`} aria-labelledby={`scenario-${s.id}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id={`scenario-${s.id}`} className="font-semibold">{s.id} · {s.label}</h3>
+                <div className="flex gap-2 text-xs"><Badge value={s.eligible ? "Model eligible" : "Model ineligible"} />{s.id === analysis.recommended_scenario && <Badge value="Recommended" />}</div>
+              </div>
+              <div className="mt-3 grid gap-4 text-sm lg:grid-cols-2">
+                <div className="space-y-3">
+                  <div><h4 className="font-medium">Proposed action</h4><p className="text-slate-700">{scenarioAction[s.id] ?? s.label}</p></div>
+                  <div><h4 className="font-medium">Evidence and limits</h4>
+                    {s.id === "S4" && <div className="mt-1 space-y-1 text-slate-700">
+                      <p>Current supplier: {supplierEvidence?.current.length ? supplierEvidence.current.map(supplierStats).join("; ") : "none identified in the saved snapshot"}.</p>
+                      <p>Other suppliers: {supplierEvidence?.alternatives.length
+                        ? supplierEvidence.alternatives.map(supplier => `${supplierStats(supplier)} (${supplier.restricted ? "restricted" : supplier.qualified ? "linked and unrestricted" : "not qualified for this scenario"})`).join("; ")
+                        : "none listed in the saved snapshot"}.</p>
+                      {s.alternate_supplier_code && <p>Modeled supplier: {s.alternate_supplier_code}.</p>}
+                    </div>}
+                    {misclassified && <p className="mt-1 font-medium text-amber-800">This saved run used a current PO supplier as an alternative. Its outcome and score are stale; run a new analysis.</p>}
+                    <p className="mt-1 text-slate-600">{scenarioLimit[s.id]}</p>
+                  </div>
+                </div>
+                <div><h4 className="font-medium">Modeled result</h4>
+                  <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-2 text-slate-700">
+                    <div><dt className="text-slate-500">Peak shortage</dt><dd>{s.shortage_quantity ?? "Unavailable"} units</dd></div>
+                    <div><dt className="text-slate-500">Peak shortage reduction</dt><dd>{s.shortage_quantity != null ? Math.max(0, (analysis.old_shortage_quantity ?? 0) + (analysis.new_shortage_quantity ?? 0) - s.shortage_quantity) : "Unavailable"} units</dd></div>
+                    <div><dt className="text-slate-500">Old obsolete value</dt><dd>{s.exposure?.old_obsolete_value ?? "Unavailable"}</dd></div>
+                    <div><dt className="text-slate-500">New excess value</dt><dd>{s.exposure?.new_excess_value ?? "Unavailable"}</dd></div>
+                    <div><dt className="text-slate-500">Estimated action cost</dt><dd>{s.action_cost ?? "Not estimated"}</dd></div>
+                    <div><dt className="text-slate-500">Model score</dt><dd>{s.score ?? "Unavailable"} / 100</dd></div>
+                  </dl>
+                </div>
+              </div>
+            </section>
+          })}
         </div>
-        {chart.length > 0 && <div className="mt-4 h-64"><ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chart}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" /><YAxis /><Tooltip /><Legend />
-            <Bar dataKey="score" fill="#1f5bd6" name="Score" /><Bar dataKey="shortage" fill="#f59e0b" name="Shortage qty" />
-          </BarChart>
-        </ResponsiveContainer></div>}
       </>}
     </Panel>
 
@@ -176,29 +209,6 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
             <div className="mt-1 text-slate-600"><span className="font-medium">Suggested action:</span> {c.recommendation}</div>
           </div>)}
         </div>}
-    </Panel>
-
-    <Panel title="Planning assistant" subtitle="Ask questions about this ECR. Answers are grounded in stored analysis, conflicts, forecast, scenarios, and resource report.">
-      <div className="space-y-3 text-sm">
-        <div className="flex flex-wrap gap-2">
-          {["What is the impact and shortage risk?", "Explain the forecast and effectivity timing.", "Which conflicts block approval?", "Compare scenarios and recommendation."].map(q =>
-            <button key={q} type="button" className="rounded border px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50" disabled={asking} onClick={() => ask(q)}>{q}</button>
-          )}
-        </div>
-        <div className="flex gap-2">
-          <input className="w-full rounded border px-3 py-2" value={question} onChange={e => setQuestion(e.target.value)} placeholder="Ask about impact, forecast, conflicts, or scenarios..." onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); ask() } }} />
-          <button type="button" className="rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900 disabled:opacity-50" disabled={asking || !question.trim()} onClick={() => ask()}>{asking ? "Asking..." : "Ask"}</button>
-        </div>
-        {!analysis && <p className="text-slate-500">No stored analysis run yet; the assistant can only report that gap.</p>}
-        {chat.length === 0 ? <p className="text-slate-500">No questions yet.</p> :
-          <div className="space-y-3">
-            {chat.map((a, i) => <div key={i} className="rounded border bg-slate-50 p-3">
-              <div className="font-medium">Q: {a.question}</div>
-              <div className="mt-1 whitespace-pre-wrap text-slate-700">{a.answer}</div>
-              {a.citations?.length > 0 && <div className="mt-2 text-xs text-slate-500">Grounded in: {a.citations.join(", ")}</div>}
-            </div>)}
-          </div>}
-      </div>
     </Panel>
 
     <Panel title="Similar past decisions" subtitle="Relevant precedents from recorded decisions, with the stored outcome label">
@@ -288,8 +298,14 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   </div>
 }
 
-function Panel({ title, subtitle, children }: { title: string; subtitle?: string; children: any }) {
-  return <section className="rounded-lg border bg-white"><div className="border-b px-4 py-3"><h3 className="font-semibold">{title}</h3>{subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}</div><div className="p-4">{children}</div></section>
+function Panel({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
+  return <section className="rounded-lg border bg-white">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+      <div><h3 className="font-semibold">{title}</h3>{subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}</div>
+      {action}
+    </div>
+    <div className="p-4">{children}</div>
+  </section>
 }
 function Item({ k, v }: { k: string; v: string }) { return <div><dt className="text-slate-500">{k}</dt><dd className="mt-0.5">{v || "-"}</dd></div> }
 function Metric({ label, value }: { label: string; value: string }) { return <div className="rounded border bg-slate-50 p-3"><div className="text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold">{value}</div></div> }

@@ -1,11 +1,10 @@
 ﻿import { api } from "../../api/client"
-import type { AssistantAnswer, PlannerInboxItem, PlannerDecision, Precedent, ReviewPayload } from "./types"
+import type { PlannerInboxItem, PlannerDecision, Precedent, ReviewPayload } from "./types"
 
 export const plannerApi = {
   inbox: (signal?: AbortSignal) => api.get<PlannerInboxItem[]>("/planner/inbox", signal),
   review: (ecrId: number, signal?: AbortSignal) => api.get<ReviewPayload>(`/planner/ecrs/${ecrId}/review`, signal),
   precedents: (ecrId: number, signal?: AbortSignal) => api.get<Precedent[]>(`/planner/ecrs/${ecrId}/precedents`, signal),
-  askAssistant: (ecrId: number, question: string) => api.post<AssistantAnswer>(`/planner/ecrs/${ecrId}/assistant`, { question }),
   decisions: (signal?: AbortSignal) => api.get<PlannerDecision[]>("/planner/decisions", signal),
   startReview: (ecrId: number) => api.post(`/planner/ecrs/${ecrId}/review`, {}),
   decide: (ecrId: number, body: {

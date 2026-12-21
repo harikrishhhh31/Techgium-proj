@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { api, ApiError } from './api/client'
 import type { WorkspaceRole } from './api/client'
 import Dashboard from './pages/Dashboard'
@@ -40,6 +40,7 @@ function MainApp() {
   const [sessionState, setSessionState] = useState<'checking' | 'allowed' | 'denied' | 'unavailable'>('checking')
   const [workspace, setWorkspace] = useState<WorkspaceRole | null>(null)
   const [subject, setSubject] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -106,36 +107,65 @@ function MainApp() {
       ]
     : nav
 
+  const navItems = workspace ? [{ to: '/', label: workspaces[workspace].title, icon: 'dashboard' }, ...visibleNav] : visibleNav
+  const location = useLocation()
+  const fromPath = (location.pathname.split('/').filter(Boolean).pop() ?? '').replace(/-/g, ' ')
+    .replace(/\b\w/g, letter => letter.toUpperCase())
+  const pageTitle = navItems.find(item => item.to === location.pathname)?.label
+    ?? (location.pathname.startsWith('/ecr/') ? 'ECR details' : fromPath || 'Dashboard')
+  const rootLabel = workspace ? workspaces[workspace].title : 'Home'
+
   return (
-    <div className="min-h-screen flex bg-slate-100 text-slate-900">
-      <aside className="sticky top-0 h-screen w-64 shrink-0 bg-brand-900 text-white flex flex-col">
-        <div className="px-5 py-5 border-b border-white/10">
-          <div className="text-xs uppercase tracking-widest text-blue-200">TECHgium</div>
-          <div className="text-lg font-semibold leading-tight mt-1">Engineering Change Management</div>
-          <div className="text-xs text-blue-200 mt-2">AI-driven material & sourcing decisions</div>
+    <div className="flex h-screen min-h-0 bg-slate-100 text-sm text-slate-900">
+      <aside aria-label="Main sidebar" className={`flex shrink-0 flex-col bg-brand-900 text-white ${collapsed ? 'w-14' : 'w-52 xl:w-64'}`}>
+        <div className={`flex items-center border-b border-white/10 ${collapsed ? 'justify-center p-3' : 'justify-between gap-3 px-4 py-4'}`}>
+          <div className="flex items-center gap-3">
+            {collapsed ? (
+              <button type="button" aria-label="Expand sidebar" onClick={() => setCollapsed(false)}
+                className="rounded-md hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white"><Icon name="menu" className="h-5 w-5" /></button>
+            ) : (
+              <>
+                <span><Icon name="dashboard" className="h-5 w-5" /></span>
+                <div><div className="text-base font-semibold">ECM Platform</div><div className="text-xs text-blue-100">Change Management</div></div>
+              </>
+            )}
+          </div>
+          {!collapsed && (
+            <button type="button" aria-label="Collapse sidebar" onClick={() => setCollapsed(true)}
+              className="rounded-md p-2 text-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white"><Icon name="menu" className="h-4 w-4" /></button>
+          )}
         </div>
-        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-          {(workspace ? [{ to: '/', label: workspaces[workspace].title, icon: 'dashboard' }, ...visibleNav] : visibleNav).map(n => (
-            <NavLink key={n.to} to={n.to} end={n.to === '/'}
-              className={({isActive}) => `flex items-center gap-3 px-3 py-2 rounded-md text-sm ${isActive ? 'bg-white/15 text-white' : 'text-blue-100 hover:bg-white/10'}`}>
+        <nav aria-label="Main navigation" className="min-h-0 flex-1 overflow-y-auto p-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+          {navItems.map(n => (
+            <NavLink key={n.to} to={n.to} end={n.to === '/'} title={collapsed ? n.label : undefined} aria-label={n.label}
+              className={({isActive}) => `flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${isActive ? 'bg-white/15 font-medium text-white' : 'text-blue-100 hover:bg-white/10'}`}>
               <Icon name={n.icon} className="h-4 w-4 shrink-0" />
-              {n.label}
+              {!collapsed && n.label}
             </NavLink>
           ))}
         </nav>
-        <div className="p-3 border-t border-white/10">
+        <div className="border-t border-white/10 p-2">
           <button
             type="button"
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-blue-100 hover:bg-white/10"
+            aria-label="Sign out"
+            title={collapsed ? 'Sign out' : undefined}
+            className="flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 text-blue-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             onClick={() => { setSessionState('checking'); api.logout().catch(() => setSessionState('unavailable')) }}
           >
             <Icon name="logout" className="h-4 w-4 shrink-0" />
-            Sign out
+            {!collapsed && 'Sign out'}
           </button>
         </div>
       </aside>
-      <main className="flex-1 min-w-0">
-        <div className="p-6">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <header className="sticky top-0 z-10 shrink-0 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
+            <Link to="/" className="hover:text-brand-700">{rootLabel}</Link>
+            {pageTitle !== rootLabel && <><Icon name="chevron" className="h-3 w-3" /><span>{pageTitle}</span></>}
+          </nav>
+          <h1 className="truncate text-xl font-semibold">{pageTitle}</h1>
+        </header>
+        <main className="flex-1 p-4 lg:p-6">
           <Routes>
             <Route path="/" element={workspace ? <WorkspaceDashboard role={workspace} /> : <Dashboard />} />
             <Route path="/dashboard" element={<Dashboard />} />
@@ -148,8 +178,8 @@ function MainApp() {
             <Route path="/ecr/:id" element={<ECRDetail />} />
             <Route path="/decisions" element={<DecisionLog />} />
           </Routes>
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   )
 }

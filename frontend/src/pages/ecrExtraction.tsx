@@ -1,3 +1,5 @@
+import { Panel, input, primary } from './resource/ui'
+
 export type EcrForm = {
   title: string; description: string; old_part_number: string; new_part_number: string
   effective_date: string; reason: string; priority: string; risk_notes: string; requested_by: string
@@ -45,13 +47,13 @@ export function ExtractionPanel({ text, onTextChange, onExtract, extracting, ext
   extracted: any
 }) {
   return (
-    <div className="bg-white border rounded-lg p-4 space-y-4">
-      <h3 className="font-semibold">AI-assisted extraction (from free text)</h3>
-      <textarea className="w-full border rounded p-2 text-sm min-h-[120px]" value={text} onChange={e => onTextChange(e.target.value)} />
-      <button type="button" onClick={onExtract} disabled={extracting} className="px-4 py-2 bg-brand-600 text-white rounded hover:bg-brand-700 disabled:opacity-50">
-        {extracting ? 'Extracting...' : 'Extract structured fields'}
-      </button>
-      {extracted && (extracted.validation?.errors?.length > 0 || extracted.validation?.warnings?.length > 0) && (
+    <Panel title="AI-assisted extraction (from free text)">
+      <div className="space-y-4">
+        <textarea className={`${input} min-h-[120px]`} value={text} onChange={e => onTextChange(e.target.value)} />
+        <button type="button" onClick={onExtract} disabled={extracting} className={primary}>
+          {extracting ? 'Extracting...' : 'Extract structured fields'}
+        </button>
+        {extracted && (extracted.validation?.errors?.length > 0 || extracted.validation?.warnings?.length > 0) && (
         <div className="text-sm bg-slate-50 border rounded p-3 space-y-2">
           {extracted.validation?.errors?.length > 0 && (
             <div className="text-red-700">
@@ -75,6 +77,7 @@ export function ExtractionPanel({ text, onTextChange, onExtract, extracting, ext
           )}
         </div>
       )}
-    </div>
+      </div>
+    </Panel>
   )
 }

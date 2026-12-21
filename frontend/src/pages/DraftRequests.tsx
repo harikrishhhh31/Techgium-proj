@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
+import { Notice } from './Notice'
+import { Panel } from './resource/ui'
 
 export default function DraftRequests() {
   const [ecrs, setEcrs] = useState<any[]>([])
@@ -83,19 +85,15 @@ export default function DraftRequests() {
   )
 
   const section = (title: string, rows: any[], empty: string) => (
-    <div className="bg-white border rounded-lg p-4">
-      <h3 className="font-semibold mb-3">{title} <span className="text-slate-400 font-normal">({rows.length})</span></h3>
+    <Panel title={`${title} (${rows.length})`}>
       {loading ? <div className="text-slate-500">Loading...</div> : table(rows, empty)}
-    </div>
+    </Panel>
   )
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-2xl font-semibold">My ECRs</h2>
-        <p className="text-slate-500 text-sm">Draft and submitted ECR requests from Change Management.</p>
-      </div>
-      {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
+      <p className="text-sm text-slate-500">Draft and submitted ECR requests from Change Management.</p>
+      <Notice error={error} onClose={() => setError(null)} />
       {section('Drafts', drafts, 'No draft requests saved.')}
       {section('Submitted', submitted, 'No submitted requests yet.')}
     </div>

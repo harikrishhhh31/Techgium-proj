@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
+import { Notice } from './Notice'
+import { Panel } from './resource/ui'
 
 export default function FeedbackDecisions() {
   const [ecrs, setEcrs] = useState<any[]>([])
@@ -20,12 +22,9 @@ export default function FeedbackDecisions() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-2xl font-semibold">Feedback &amp; Decisions</h2>
-        <p className="text-slate-500 text-sm">Read-only view of Resource opinion summaries, Planner decisions, and returned comments.</p>
-      </div>
-      {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
-      <div className="bg-white border rounded-lg p-4">
+      <p className="text-sm text-slate-500">Read-only view of Resource opinion summaries, Planner decisions, and returned comments.</p>
+      <Notice error={error} onClose={() => setError(null)} />
+      <Panel>
         {loading ? <div className="text-slate-500">Loading...</div> : (
           <div className="overflow-auto">
             <table className="min-w-full text-sm">
@@ -61,7 +60,7 @@ export default function FeedbackDecisions() {
             </table>
           </div>
         )}
-      </div>
+      </Panel>
     </div>
   )
 }

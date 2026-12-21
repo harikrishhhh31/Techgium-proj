@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend, ComposedChart, Bar } from 'recharts'
+import { Notice } from './Notice'
+import { Panel } from './resource/ui'
 
 export default function MaterialPlanning() {
   const [inventory, setInventory] = useState<any[]>([])
@@ -33,16 +35,12 @@ export default function MaterialPlanning() {
 
   if (loading) return <div className="text-slate-500">Loading material planning data...</div>
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold">Material Planning Workspace</h2>
-        <p className="text-slate-500 text-sm">Inventory, purchase orders, demand history, and forecast by part.</p>
-      </div>
-      {error && <div className="bg-red-50 text-red-700 p-3 rounded border">{error}</div>}
+    <div className="space-y-4">
+      <p className="text-sm text-slate-500">Inventory, purchase orders, demand history, and forecast by part.</p>
+      <Notice error={error} onClose={() => setError(null)} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Inventory</h3>
+        <Panel title="Inventory">
           <div className="overflow-auto max-h-96">
             <table className="min-w-full text-sm">
               <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">Part</th><th className="py-2 pr-2">On hand</th><th className="py-2 pr-2">Reserved</th><th className="py-2 pr-2">Available</th><th className="py-2 pr-2">In transit</th><th className="py-2">Safety</th></tr></thead>
@@ -60,10 +58,9 @@ export default function MaterialPlanning() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
 
-        <div className="bg-white border rounded-lg p-4">
-          <h3 className="font-semibold mb-3">Purchase Orders</h3>
+        <Panel title="Purchase Orders">
           <div className="overflow-auto max-h-96">
             <table className="min-w-full text-sm">
               <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">PO</th><th className="py-2 pr-2">Part</th><th className="py-2 pr-2">Supplier</th><th className="py-2 pr-2">Open qty</th><th className="py-2 pr-2">Expected</th><th className="py-2">Status</th></tr></thead>
@@ -81,19 +78,15 @@ export default function MaterialPlanning() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
       </div>
 
-      <div className="bg-white border rounded-lg p-4">
-        <div className="flex items-center justify-between mb-3 gap-4">
-          <div>
-            <h3 className="font-semibold">Demand History & Forecast</h3>
-            <p className="text-sm text-slate-500">Historical demand (synthetic-labeled) and 26-week forecast with uncertainty band.</p>
-          </div>
-          <select className="border rounded p-2 text-sm" value={selectedPart ?? ''} onChange={e=>setSelectedPart(Number(e.target.value))}>
-            {parts.map(p => <option key={p.id} value={p.id}>{p.part_number} - {p.name}</option>)}
-          </select>
-        </div>
+      <Panel title="Demand History & Forecast" action={
+        <select className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" value={selectedPart ?? ''} onChange={e=>setSelectedPart(Number(e.target.value))}>
+          {parts.map(p => <option key={p.id} value={p.id}>{p.part_number} - {p.name}</option>)}
+        </select>
+      }>
+        <p className="mb-3 text-sm text-slate-500">Historical demand (synthetic-labeled) and 26-week forecast with uncertainty band.</p>
         {forecast ? (
           <>
             <div className="h-80">
@@ -116,7 +109,7 @@ export default function MaterialPlanning() {
             </div>
           </>
         ) : <div className="text-slate-500">Select a part to view forecast.</div>}
-      </div>
+      </Panel>
     </div>
   )
 }

@@ -56,6 +56,16 @@ def test_netting_exposure_and_effectivity(snapshot):
     assert result["scenarios"][0]["shortage_quantity"] == 0
 
 
+def test_open_po_supplier_is_current_not_alternative(snapshot):
+    snapshot["parts"][1]["supplier_code"] = None
+    snapshot["part_suppliers"] = {"NEW": ["SUP"]}
+    result = calculate(ECR, snapshot, [], AS_OF, 26, 17)
+    alternate = next(row for row in result["scenarios"] if row["id"] == "S4")
+    assert alternate["eligible"] is False
+    assert alternate["alternate_supplier_code"] is None
+    assert result["scenarios"][0]["components"]["supplier_risk"] == 80
+
+
 @pytest.mark.parametrize(("same_day_receipts", "closing", "shortage"), [(0, -10, 10), (10, 0, 0), (15, 5, 0)])
 def test_effective_date_uses_daily_netting(snapshot, same_day_receipts, closing, shortage):
     snapshot["inventory"][1].update(on_hand=20, reserved=10)
