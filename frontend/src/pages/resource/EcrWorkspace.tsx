@@ -8,7 +8,7 @@ import type { AnalysisJob } from './QueueDashboard'
 import { DecisionView } from './History'
 import { HistoricalReport, ReportEditor } from './Reports'
 import { ImpactAnalysis } from './ImpactAnalysis'
-import { Badge, DetailGrid, Dialog, EcrHeader, EcrLink, Empty, ErrorBox, Field, Loading, Panel, Table, button, date, ecrHref, ecrStageStyle, human, input, linkStyle, number, primary, resourcePath } from './ui'
+import { Badge, DetailGrid, Dialog, EcrHeader, EcrLink, Empty, ErrorBox, Field, Loading, Panel, Table, button, date, detailValue, ecrHref, ecrStageStyle, human, input, linkStyle, number, primary, resourcePath } from './ui'
 import type { Column } from './ui'
 
 const tabs = {
@@ -120,11 +120,6 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
     This ECR is unavailable in the Resource queue.
   </Empty>
 
-  // missing values read as a hint instead of the default em dash
-  const show = (value: unknown, fallback: string) => {
-    const text = String(value ?? '').trim()
-    return text && text !== '-' ? text : <span className="italic text-slate-400">{fallback}</span>
-  }
   const partLabel = (id: number | null, ref: string) =>
     id == null ? '' : (overview.parts.find(part => part.id === id)?.name ?? ref)
 
@@ -194,24 +189,24 @@ export function EcrWorkspace({ overview, subject, jobs, setJob, refresh, onRepor
       <Panel title="Change details">
         <div className="space-y-4">
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Reason for change', show(item.reason, 'No reason provided.')],
-            ['Change type', show(item.change_type, 'Not specified.')],
+            ['Reason for change', detailValue(item.reason, 'No reason provided.')],
+            ['Change type', detailValue(item.change_type, 'Not specified.')],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Description', show(item.description, 'No description provided.')],
-            ['Priority', item.priority ? <Badge value={item.priority} /> : show('', 'Not specified.')],
+            ['Description', detailValue(item.description, 'No description provided.')],
+            ['Priority', item.priority ? <Badge value={item.priority} /> : detailValue('', 'Not specified.')],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Old part', show(partLabel(item.old_part_id, item.oldPart), 'Not specified.')],
-            ['New part', show(partLabel(item.new_part_id, item.newPart), 'Not specified.')],
+            ['Old part', detailValue(partLabel(item.old_part_id, item.oldPart), 'Not specified.')],
+            ['New part', detailValue(partLabel(item.new_part_id, item.newPart), 'Not specified.')],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ['Risk notes', show(item.risk_notes, 'No risk notes provided.')],
+            ['Risk notes', detailValue(item.risk_notes, 'No risk notes provided.')],
             ['Attachments', item.attachments?.length
               ? <span className="flex flex-col gap-1">{item.attachments.map((name, index) =>
                   <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
                     href={`${API_BASE}/change-control/ecrs/${item.id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</span>
-              : show('', 'No attachments uploaded.')],
+              : detailValue('', 'No attachments uploaded.')],
           ]} />
         </div>
         {item.engineering_reply && <p className="mt-4 break-words text-sm">Engineering reply: {item.engineering_reply}</p>}

@@ -6,7 +6,7 @@ import { fmtDate, fmtDateTime, label } from "./types"
 import { SeverityBadge, StatusBadge } from "./Inbox"
 import { API_BASE } from "../../api/client"
 import { ImpactAnalysis } from "../resource/ImpactAnalysis"
-import { Badge, DetailGrid, EcrHeader, Empty, ErrorBox, Icon, Loading, Panel, button, ecrStageStyle, input, primary } from "../resource/ui"
+import { Badge, DetailGrid, EcrHeader, Empty, ErrorBox, Icon, Loading, Panel, button, detailValue, ecrStageStyle, input, primary } from "../resource/ui"
 
 const stages = ["Overview", "Resource Report", "Constraints", "Scenario Comparison", "Planner Decision"] as const
 type Stage = typeof stages[number]
@@ -113,29 +113,28 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
       <Panel title="Change details">
         <div className="space-y-4">
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ["Reason for change", fields.reason || "No reason provided."], ["Change type", label(fields.change_type)],
+            ["Reason for change", detailValue(fields.reason, "No reason provided.")],
+            ["Change type", detailValue(label(fields.change_type), "Not specified.")],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ["Description", fields.description || "No description provided."],
-            ["Priority", fields.priority ? <Badge value={fields.priority} /> : "Not specified."],
+            ["Description", detailValue(fields.description, "No description provided.")],
+            ["Priority", fields.priority ? <Badge value={fields.priority} /> : detailValue(null, "Not specified.")],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
             ["Old part", oldPart],
             ["New part", newPart],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ["Risk notes", fields.risk_notes || "No risk notes provided."],
+            ["Risk notes", detailValue(fields.risk_notes, "No risk notes provided.")],
             ["Attachments", fields.attachments?.length
               ? <span className="flex flex-col gap-1">{fields.attachments.map((name, index) =>
                 <a key={index} className="text-brand-600 underline" target="_blank" rel="noreferrer"
                   href={`${API_BASE}/change-control/ecrs/${ecr.ecr_id}/attachments/${index}`}>{name.split('/').pop()}</a>)}</span>
-              : "None listed"],
+              : detailValue(null, "No attachments uploaded.")],
           ]} />
           <DetailGrid columns="sm:grid-cols-2" pairs={[
-            ["Affected products", fields.affected_products?.join(", ") || "None provided"],
-            ["Expected benefit", fields.expected_benefit || "None provided"],
-            ["Customer or market basis", fields.customer_or_market_basis || "None provided"],
-            ["Preferred option", fields.preferred_option || "None provided"],
+            ["Expected benefit", detailValue(fields.expected_benefit, "No expected benefit provided.")],
+            ["Preferred option", detailValue(fields.preferred_option, "No preferred option provided.")],
             ["ECR", `ECR-${ecr.ecr_id} (rev ${ecr.revision})`], ["Requester", fields.requester],
             ["Proposed effectivity", fmtDate(fields.proposed_effective_date)], ["Submitted", fmtDateTime(ecr.submitted_at)],
           ]} />

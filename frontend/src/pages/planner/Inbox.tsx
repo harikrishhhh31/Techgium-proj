@@ -124,11 +124,8 @@ export default function Inbox({ onOpen, query, clearQuery, refreshKey }: {
             <DetailGrid columns="grid-cols-2" pairs={[
               ["Requester", item.owner], ["Proposed effectivity", date(item.effective_date)],
             ]} />
-            <div className="mt-auto space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-                {top ? <><SeverityBadge value={top.severity} /><span>{item.active_conflicts.length} {item.active_conflicts.length === 1 ? "conflict" : "conflicts"}</span></> : "No conflicts"}
-              </div>
-              {top && <p className="break-words text-xs text-slate-600">{top.message}</p>}
+            <div className="mt-auto flex flex-wrap items-center gap-2 text-sm text-slate-600">
+              {top ? <><SeverityBadge value={top.severity} /><span>{item.active_conflicts.length} {item.active_conflicts.length === 1 ? "conflict" : "conflicts"}</span></> : "No conflicts"}
             </div>
             <div className="flex justify-end border-t border-slate-200 pt-3">
               <button type="button" className={primary} aria-label={`${reviewLabel}: ECR-${item.ecr_id}`}

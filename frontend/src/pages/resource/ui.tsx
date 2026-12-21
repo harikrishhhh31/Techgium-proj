@@ -15,6 +15,10 @@ export const linkStyle = 'font-medium text-brand-700 underline-offset-4 hover:un
 export const resourcePath = '/resource-planning'
 export const ecrHref = (id: number, tab = 'overview') => `${resourcePath}/ecrs/${id}/${tab}`
 export const display = (value: unknown): string => value === null || value === undefined || value === '' ? '—' : String(value)
+export function detailValue(value: string | null | undefined, fallback: string) {
+  const text = value?.trim()
+  return text && text !== '-' && text !== '—' ? text : <span className="italic text-slate-400">{fallback}</span>
+}
 export const human = (value: string) => value.replace(/[_.-]+/g, ' ').replace(/^./, first => first.toUpperCase())
 export const number = (value: number | null | undefined) => value == null ? '—' : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)
 export const money = (value: number | null | undefined) => value == null ? 'Awaiting finance input' : number(value)
