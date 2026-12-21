@@ -1,10 +1,18 @@
 # Planner inbox and decisions
 
 All three application roles can read `/api/planner/inbox`,
-`/api/planner/ecrs/{id}/review`, and `/api/planner/decisions`. The inbox sorts
-active requests by highest conflict severity, then by proposed effectivity.
-Review combines the submitted ECR revision, the submitted Resource report, and
-the stored analysis.
+`/api/planner/ecrs/{id}/review`, `/api/planner/ecrs/{id}/precedents`,
+`/api/planner/decisions`, and can ask grounded questions via
+`POST /api/planner/ecrs/{id}/assistant`. The inbox sorts active requests by
+highest conflict severity, then by proposed effectivity. Review combines the
+submitted ECR revision, the submitted Resource report, the stored analysis,
+similar past ECR decisions with recorded outcomes, and a grounded planning
+assistant. Assistant answers are built only from stored analysis/report data
+(impact, forecast/projection, conflicts, scenarios) and return citations.
+
+`POST /api/planner/extract-ecr` extracts draft ECR fields from engineering
+change notices or supplier update text (deterministic, part-master-aware) for
+human review before creating/submitting an ECR.
 
 Planners enter review and record decisions. Every decision requires a reason.
 Approvals also require an eligible scenario from the revision's analysis.

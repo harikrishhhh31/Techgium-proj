@@ -1,7 +1,7 @@
 ﻿import { useEffect, useState } from "react"
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from "recharts"
 import { plannerApi } from "./api"
-import type { PlannerDecision, ReviewPayload } from "./types"
+import type { AssistantAnswer, PlannerDecision, Precedent, ReviewPayload } from "./types"
 import { fmtDate, fmtDateTime, label } from "./types"
 import { SeverityBadge, StatusBadge } from "./Inbox"
 import { API_BASE } from "../../api/client"
@@ -24,6 +24,9 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
   const [reason, setReason] = useState("")
   const [selectedScenario, setSelectedScenario] = useState("")
   const [conditions, setConditions] = useState<string[]>([""])
+  const [question, setQuestion] = useState("")
+  const [asking, setAsking] = useState(false)
+  const [chat, setChat] = useState<AssistantAnswer[]>([])
 
   const load = () => {
     const c = new AbortController()
@@ -35,7 +38,7 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     }, e => { if (!c.signal.aborted) setError(e.message) }).finally(() => { if (!c.signal.aborted) setLoading(false) })
     return () => c.abort()
   }
-  useEffect(() => { return load() }, [ecrId])
+  useEffect(() => { setChat([]); setQuestion(""); return load() }, [ecrId])
 
   const submit = async () => {
     setBusy(true); setError(null); setMsg(null)
@@ -55,6 +58,17 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
     setBusy(true); setError(null); setMsg(null)
     try { await plannerApi.startReview(ecrId); setMsg("ECR moved to under review."); load() }
     catch (e: any) { setError(e.message) } finally { setBusy(false) }
+  }
+
+  const ask = async (q?: string) => {
+    const text = (q ?? question).trim()
+    if (!text) return
+    setAsking(true); setError(null)
+    try {
+      const answer = await plannerApi.askAssistant(ecrId, text)
+      setChat(c => [{ ...answer, question: text }, ...c])
+      setQuestion("")
+    } catch (e: any) { setError(e.message) } finally { setAsking(false) }
   }
 
   if (loading) return <div className="text-sm text-slate-500">Loading review…</div>
@@ -164,10 +178,53 @@ export default function ChangeReview({ ecrId, onBack }: { ecrId: number; onBack:
         </div>}
     </Panel>
 
+    <Panel title="Planning assistant" subtitle="Ask questions about this ECR. Answers are grounded in stored analysis, conflicts, forecast, scenarios, and resource report.">
+      <div className="space-y-3 text-sm">
+        <div className="flex flex-wrap gap-2">
+          {["What is the impact and shortage risk?", "Explain the forecast and effectivity timing.", "Which conflicts block approval?", "Compare scenarios and recommendation."].map(q =>
+            <button key={q} type="button" className="rounded border px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50" disabled={asking} onClick={() => ask(q)}>{q}</button>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <input className="w-full rounded border px-3 py-2" value={question} onChange={e => setQuestion(e.target.value)} placeholder="Ask about impact, forecast, conflicts, or scenarios..." onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); ask() } }} />
+          <button type="button" className="rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900 disabled:opacity-50" disabled={asking || !question.trim()} onClick={() => ask()}>{asking ? "Asking..." : "Ask"}</button>
+        </div>
+        {!analysis && <p className="text-slate-500">No stored analysis run yet; the assistant can only report that gap.</p>}
+        {chat.length === 0 ? <p className="text-slate-500">No questions yet.</p> :
+          <div className="space-y-3">
+            {chat.map((a, i) => <div key={i} className="rounded border bg-slate-50 p-3">
+              <div className="font-medium">Q: {a.question}</div>
+              <div className="mt-1 whitespace-pre-wrap text-slate-700">{a.answer}</div>
+              {a.citations?.length > 0 && <div className="mt-2 text-xs text-slate-500">Grounded in: {a.citations.join(", ")}</div>}
+            </div>)}
+          </div>}
+      </div>
+    </Panel>
+
+    <Panel title="Similar past decisions" subtitle="Relevant precedents from recorded decisions, with the stored outcome label">
+      {data.precedents.length === 0 ? <p className="text-sm text-slate-500">No similar past ECR decisions found.</p> :
+        <div className="space-y-3">
+          {data.precedents.map((p: Precedent) => <div key={`${p.ecr_id}-${p.decision.id}`} className="rounded border p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">ECR-{p.ecr_id} (rev {p.revision})</span>
+              <StatusBadge value={p.decision.decision} />
+              {p.resource_risk_level && <span className="text-xs text-slate-600">Resource risk: {label(p.resource_risk_level)}</span>}
+              <span className="text-xs text-slate-500">{p.conflict_count} conflict{p.conflict_count === 1 ? "" : "s"}</span>
+            </div>
+            <div className="mt-1 text-slate-700">{p.title || "Untitled ECR"}</div>
+            <div className="mt-1 text-slate-600">Why similar: {p.match_reasons.join(", ") || "related record"}</div>
+            <div className="mt-1"><span className="font-medium">Outcome:</span> {p.outcome}</div>
+            <div className="mt-1 text-slate-600"><span className="font-medium">Decision reason:</span> {p.decision.reason}</div>
+            {p.decision.conditions.length > 0 && <div className="mt-1 text-slate-600"><span className="font-medium">Conditions:</span> {p.decision.conditions.join("; ")}</div>}
+            <div className="mt-1 text-xs text-slate-500">Decided {fmtDateTime(p.decision.created_at)} by {p.decision.planner}</div>
+          </div>)}
+        </div>}
+    </Panel>
+
     <Panel title="Decision brief" subtitle="Plain-language summary generated from the engine's verified numbers">
       {data.decisions[0]?.brief ? <div className="space-y-2 text-sm">
         <p className="whitespace-pre-wrap">{data.decisions[0].brief}</p>
-        <p className="text-xs text-slate-500">Source: {data.decisions[0].brief_source} · verified: {String(data.decisions[0].brief_verified)}</p>
+        <p className="text-xs text-slate-500">Source: {data.decisions[0].brief_source} � verified: {String(data.decisions[0].brief_verified)}</p>
       </div> : analysis ? <p className="text-sm text-slate-600">A verified brief will be generated and stored when a decision is recorded. Current run: projected new-part shortage {analysis.new_shortage_quantity} units, shortage probability {analysis.new_shortage_probability}, obsolete old stock {analysis.exposure?.old_obsolete_quantity} units.</p>
         : <p className="text-sm text-slate-500">No analysis available for a brief.</p>}
     </Panel>
