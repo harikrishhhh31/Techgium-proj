@@ -42,7 +42,7 @@ const hasCompletedDecision = (row: EcrRow) => {
 type EcmStage = 'draft' | 'with-resource' | 'decisions'
 const ecmStages: { key: EcmStage; label: string; match: (row: EcrRow) => boolean }[] = [
   { key: 'draft', label: 'Draft', match: isDraft },
-  { key: 'with-resource', label: 'With resource', match: row => !isDraft(row) && !hasCompletedDecision(row) },
+  { key: 'with-resource', label: 'Shared to resource team', match: row => !isDraft(row) && !hasCompletedDecision(row) },
   { key: 'decisions', label: 'Planner decisions', match: hasCompletedDecision },
 ]
 
